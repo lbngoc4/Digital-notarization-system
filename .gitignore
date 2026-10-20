@@ -1,0 +1,83 @@
+# ==========================================
+# Dependencies & Package Managers
+# ==========================================
+node_modules/
+.pnp
+.pnp.js
+package-lock.json.bak
+
+# ==========================================
+# Environment Variables & Secrets (Bảo mật)
+# ==========================================
+.env
+.env.*
+!.env.example
+!.env*.example
+!*.example
+*.key
+*.pem
+*.cert
+
+# ==========================================
+# Build Outputs & Compilations
+# ==========================================
+dist/
+build/
+out/
+packages/*/dist/
+packages/*/build/
+*.tsbuildinfo
+
+# Next.js
+packages/frontend/.next/
+packages/frontend/out/
+
+# Hardhat & Smart Contracts
+packages/smart-contracts/artifacts/
+packages/smart-contracts/cache/
+packages/smart-contracts/typechain-types/
+packages/smart-contracts/.openzeppelin/
+
+# ZKP Circuits & Artifacts (Circom / SnarkJS)
+# Chặn các file binary nặng (>100MB) nhưng giữ lại verification_key.json
+packages/zkp-circuits/artifacts/*.ptau
+packages/zkp-circuits/artifacts/*.r1cs
+packages/zkp-circuits/artifacts/*.zkey
+packages/zkp-circuits/artifacts/*.wtns
+packages/zkp-circuits/*_js/
+*.ptau
+*.r1cs
+*.zkey
+*.wtns
+
+# ==========================================
+# Databases & Local Storage
+# ==========================================
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+notarization.db
+
+# ==========================================
+# Logs & Test Coverage
+# ==========================================
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+coverage/
+.nyc_output/
+
+# ==========================================
+# IDEs & System Files
+# ==========================================
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*.swp
+*.swo

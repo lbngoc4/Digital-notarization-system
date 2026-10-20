@@ -1,0 +1,26 @@
+{
+  "name": "@notarization/zkp-circuits",
+  "version": "1.0.0",
+  "description": "ZKP Circuits for Age and Identity Proof using Circom + SnarkJS",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "compile": "bash scripts/compile.sh",
+    "compile:win": "powershell scripts/compile.ps1",
+    "test": "jest --testEnvironment=node",
+    "generate-proof": "ts-node src/prover.ts"
+  },
+  "dependencies": {
+    "snarkjs": "^0.7.3",
+    "circomlibjs": "^0.1.7",
+    "ffjavascript": "^0.3.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3",
+    "ts-node": "^10.9.2",
+    "@types/node": "^20.11.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.1.2",
+    "@types/jest": "^29.5.11"
+  }
+}

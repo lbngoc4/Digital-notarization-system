@@ -1,0 +1,138 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --bg-primary: #ffffff;
+  --bg-card: rgba(255, 255, 255, 0.9);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --border-default: #e2e8f0;
+  --card-glass: rgba(255, 255, 255, 0.85);
+  --card-glass-border: rgba(0, 0, 0, 0.08);
+  --card-glass-shadow: rgba(0, 0, 0, 0.05);
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-thumb-hover: #94a3b8;
+  --mesh-bg-base: #f8fafc;
+  --mesh-radial-1: hsla(253, 80%, 95%, 0.85);
+  --mesh-radial-2: hsla(225, 90%, 92%, 0.5);
+  --mesh-radial-3: hsla(339, 80%, 93%, 0.4);
+}
+
+.dark {
+  --background: #0a0f1e;
+  --foreground: #f1f5f9;
+  --bg-primary: #0a0f1e;
+  --bg-card: #0d1528;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --border-default: #1e293b;
+  --card-glass: rgba(13, 21, 40, 0.8);
+  --card-glass-border: rgba(255, 255, 255, 0.08);
+  --card-glass-shadow: rgba(0, 0, 0, 0.25);
+  --scrollbar-track: #0a0f1e;
+  --scrollbar-thumb: #1e293b;
+  --scrollbar-thumb-hover: #334155;
+  --mesh-bg-base: #0a0f1e;
+  --mesh-radial-1: hsla(253, 16%, 7%, 1);
+  --mesh-radial-2: hsla(225, 39%, 30%, 0.2);
+  --mesh-radial-3: hsla(339, 49%, 30%, 0.1);
+}
+
+body {
+  color: var(--text-primary);
+  background-color: var(--bg-primary);
+  font-family: 'Inter', sans-serif;
+  overflow-x: hidden;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track); 
+}
+ 
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb); 
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover); 
+}
+
+@layer components {
+  .glass-card {
+    background: var(--card-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--card-glass-border);
+    box-shadow: 0 4px 30px var(--card-glass-shadow);
+    transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+  }
+
+  .gradient-text {
+    background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .btn-primary {
+    @apply px-6 py-3 rounded-lg font-medium text-white transition-all duration-300;
+    background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+    box-shadow: 0 4px 15px rgba(37, 99, 235, 0.3);
+  }
+
+  .btn-primary:hover {
+    box-shadow: 0 6px 20px rgba(37, 99, 235, 0.5);
+    transform: translateY(-2px);
+  }
+  
+  .btn-primary:active {
+    transform: translateY(0);
+  }
+
+  .btn-secondary {
+    @apply px-6 py-3 rounded-lg font-medium text-text-primary transition-all duration-300 border border-border-default bg-primary-card hover:bg-border-default;
+  }
+
+  .step-badge {
+    @apply w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold transition-all duration-500 border-2;
+  }
+
+  .status-badge {
+    @apply px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider border;
+  }
+  
+  .status-badge.active {
+    @apply bg-status-success/20 text-status-success border-status-success/30;
+  }
+  
+  .status-badge.revoked {
+    @apply bg-status-error/20 text-status-error border-status-error/30;
+  }
+  
+  .status-badge.pending {
+    @apply bg-status-warning/20 text-status-warning border-status-warning/30;
+  }
+}
+
+.mesh-bg {
+  background-color: var(--mesh-bg-base);
+  background-image: 
+    radial-gradient(at 0% 0%, var(--mesh-radial-1) 0, transparent 50%), 
+    radial-gradient(at 50% 0%, var(--mesh-radial-2) 0, transparent 50%), 
+    radial-gradient(at 100% 0%, var(--mesh-radial-3) 0, transparent 50%);
+  transition: background-color 0.3s ease;
+}
