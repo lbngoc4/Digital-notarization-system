@@ -2,7 +2,7 @@
   "name": "notarization-e2e",
   "version": "1.0.0",
   "private": true,
-  "description": "Decentralized Digital Notarization System — Vietnam BNeID + W3C VC + ZKP + SBT",
+  "description": "Decentralized Digital Notarization System \u2014 Vietnam BNeID + W3C VC + ZKP + SBT",
   "workspaces": [
     "packages/*"
   ],
@@ -20,8 +20,11 @@
     "contracts:deploy": "npm run deploy:local --workspace=packages/smart-contracts",
     "contracts:test": "npm run test --workspace=packages/smart-contracts",
     "zkp:compile": "npm run compile --workspace=packages/zkp-circuits",
-    "setup": "npm install && npm run contracts:compile && npm run contracts:deploy",
-    "clean": "rimraf packages/*/dist packages/*/node_modules node_modules"
+    "setup": "npm install && npm run zkp:compile && npm run contracts:compile",
+    "clean": "rimraf packages/*/dist packages/*/node_modules node_modules",
+    "zkp:test": "npm run test --workspace=packages/zkp-circuits",
+    "test:e2e": "npm run test:e2e --workspace=packages/backend",
+    "test:all": "npm run zkp:test && npm run contracts:test && npm run test --workspace=packages/backend && npm run test:e2e"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",

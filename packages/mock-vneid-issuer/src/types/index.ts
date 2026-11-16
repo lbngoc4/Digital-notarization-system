@@ -23,11 +23,7 @@ export interface IssuedCredential {
   expirationDate: string;
   credentialSubject: {
     id: string;
-    citizenIdHash: string;
     fullName: string;
-    birthYear: number;
-    isAbove18: boolean;
-    address: string;
     nationality: string;
     residenceProvince?: string;
     credentialStatus: {

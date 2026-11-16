@@ -10,10 +10,7 @@ export interface VerifiableCredential {
   expirationDate: string;
   credentialSubject: {
     id: string;
-    citizenIdHash: string;
     fullName: string;
-    birthYear: number;
-    isAbove18: boolean;
     nationality: string;
     residenceProvince: string;
   };
@@ -24,6 +21,14 @@ export interface VerifiableCredential {
     proofPurpose: string;
     proofValue: string;
   };
+}
+
+export interface ZkAttestation {
+  birthYear: string;
+  citizenId: string;
+  didHash: string;
+  signature: { R8x: string; R8y: string; S: string };
+  issuerPublicKey: { x: string; y: string };
 }
 
 export interface CitizenInfo {
@@ -37,12 +42,16 @@ interface VCContextType {
   holderDid: string | null;
   accessToken: string | null;
   citizenInfo: CitizenInfo | null;
-  storeCredential: (vc: VerifiableCredential, did: string, token: string, info: CitizenInfo) => void;
+  /** Issuer-signed attestation used as the private input of the age proof */
+  zkAttestation: ZkAttestation | null;
+  /** false until the stored credential has been read from localStorage (avoids a false "not logged in") */
+  loaded: boolean;
+  storeCredential: (vc: VerifiableCredential, did: string, token: string, info: CitizenInfo, zk: ZkAttestation | null) => void;
   clearCredential: () => void;
 }
 
 const VCContext = createContext<VCContextType>({
-  credential: null, holderDid: null, accessToken: null, citizenInfo: null,
+  credential: null, holderDid: null, accessToken: null, citizenInfo: null, zkAttestation: null, loaded: false,
   storeCredential: () => {}, clearCredential: () => {},
 });
 
@@ -51,6 +60,8 @@ export function VCProvider({ children }: { children: React.ReactNode }) {
   const [holderDid, setHolderDid] = useState<string | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [citizenInfo, setCitizenInfo] = useState<CitizenInfo | null>(null);
+  const [zkAttestation, setZkAttestation] = useState<ZkAttestation | null>(null);
+  const [loaded, setLoaded] = useState(false);
   
   useEffect(() => {
     // Load from localStorage on mount
@@ -62,26 +73,29 @@ export function VCProvider({ children }: { children: React.ReactNode }) {
         setHolderDid(data.holderDid);
         setAccessToken(data.accessToken);
         setCitizenInfo(data.citizenInfo);
+        setZkAttestation(data.zkAttestation ?? null);
       }
     } catch {}
+    setLoaded(true);
   }, []);
   
-  const storeCredential = useCallback((vc: VerifiableCredential, did: string, token: string, info: CitizenInfo) => {
+  const storeCredential = useCallback((vc: VerifiableCredential, did: string, token: string, info: CitizenInfo, zk: ZkAttestation | null) => {
     setCredential(vc);
     setHolderDid(did);
     setAccessToken(token);
     setCitizenInfo(info);
-    localStorage.setItem('bneid_vc', JSON.stringify({ credential: vc, holderDid: did, accessToken: token, citizenInfo: info }));
+    setZkAttestation(zk);
+    localStorage.setItem('bneid_vc', JSON.stringify({ credential: vc, holderDid: did, accessToken: token, citizenInfo: info, zkAttestation: zk }));
   }, []);
   
   const clearCredential = useCallback(() => {
-    setCredential(null); setHolderDid(null); setAccessToken(null); setCitizenInfo(null);
+    setCredential(null); setHolderDid(null); setAccessToken(null); setCitizenInfo(null); setZkAttestation(null);
     localStorage.removeItem('bneid_vc');
     localStorage.removeItem('vneid_vc');
   }, []);
   
   return (
-    <VCContext.Provider value={{ credential, holderDid, accessToken, citizenInfo, storeCredential, clearCredential }}>
+    <VCContext.Provider value={{ credential, holderDid, accessToken, citizenInfo, zkAttestation, loaded, storeCredential, clearCredential }}>
       {children}
     </VCContext.Provider>
   );

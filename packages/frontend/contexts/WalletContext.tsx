@@ -2,6 +2,15 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { ethers } from 'ethers';
 
+/**
+ * The demo wallet embeds Hardhat's PUBLIC test key in the browser bundle. It exists only so the demo works without
+ * MetaMask: on by default in development, off in production builds unless NEXT_PUBLIC_ENABLE_DEMO_WALLET=true.
+ */
+export const DEMO_WALLET_ENABLED =
+  process.env.NEXT_PUBLIC_ENABLE_DEMO_WALLET !== undefined
+    ? process.env.NEXT_PUBLIC_ENABLE_DEMO_WALLET === 'true'
+    : process.env.NODE_ENV !== 'production';
+
 interface WalletContextType {
   address: string | null;
   provider: ethers.BrowserProvider | ethers.JsonRpcProvider | null;
@@ -9,13 +18,14 @@ interface WalletContextType {
   chainId: number | null;
   isConnecting: boolean;
   isDemoWallet: boolean;
+  demoWalletEnabled: boolean;
   connect: () => Promise<void>;
   connectDemoWallet: () => void;
   disconnect: () => void;
 }
 
 const WalletContext = createContext<WalletContextType>({
-  address: null, provider: null, signer: null, chainId: null, isConnecting: false, isDemoWallet: false,
+  address: null, provider: null, signer: null, chainId: null, isConnecting: false, isDemoWallet: false, demoWalletEnabled: DEMO_WALLET_ENABLED,
   connect: async () => {}, connectDemoWallet: () => {}, disconnect: () => {},
 });
 
@@ -28,6 +38,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [isDemoWallet, setIsDemoWallet] = useState(false);
 
   const connectDemoWallet = useCallback(() => {
+    if (!DEMO_WALLET_ENABLED) return;
     setIsConnecting(true);
     try {
       const demoAddress = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
@@ -53,8 +64,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   
   const connect = useCallback(async () => {
     if (typeof window === 'undefined' || !window.ethereum) {
+      if (!DEMO_WALLET_ENABLED) {
+        alert('No wallet found. Please install MetaMask to continue.');
+        return;
+      }
       const useDemo = confirm(
-        'Trình duyệt chưa cài tiện ích MetaMask.\n\nBạn có muốn tự động kết nối bằng "Demo Wallet (Tài khoản mẫu Hardhat)" để tiếp tục thử nghiệm không?'
+        'MetaMask is not installed in this browser.\n\nWould you like to continue with the demo wallet instead?'
       );
       if (useDemo) {
         connectDemoWallet();
@@ -93,7 +108,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   // Auto-reconnect on page load
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      if (localStorage.getItem('demo_wallet_connected') === 'true') {
+      if (DEMO_WALLET_ENABLED && localStorage.getItem('demo_wallet_connected') === 'true') {
         connectDemoWallet();
       } else if (window.ethereum) {
         window.ethereum.request({ method: 'eth_accounts' }).then((accounts: string[]) => {
@@ -104,7 +119,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [connect, connectDemoWallet]);
   
   return (
-    <WalletContext.Provider value={{ address, provider, signer, chainId, isConnecting, isDemoWallet, connect, connectDemoWallet, disconnect }}>
+    <WalletContext.Provider value={{ address, provider, signer, chainId, isConnecting, isDemoWallet, demoWalletEnabled: DEMO_WALLET_ENABLED, connect, connectDemoWallet, disconnect }}>
       {children}
     </WalletContext.Provider>
   );

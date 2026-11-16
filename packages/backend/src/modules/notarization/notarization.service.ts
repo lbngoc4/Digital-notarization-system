@@ -1,11 +1,38 @@
-import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+  ConflictException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { NotarizationRequestEntity, WorkflowState } from '../../entities/notarization-request.entity';
 import { BlockchainService } from '../blockchain/blockchain.service';
 import { SessionService } from '../session/session.service';
-import { PKIService } from '../pki/pki.service';
-import { v4 as uuidv4 } from 'uuid';
+import { PKIService, CaEnvelope, SignedPayload } from '../pki/pki.service';
+import { IdentityService } from '../identity/identity.service';
+import { ZkpService } from '../identity/zkp.service';
+import { AuthService, CitizenClaims } from '../auth/auth.service';
+import { CitizenAuthService } from '../auth/citizen-auth.service';
+import { InitiateRequestDto } from './dto/initiate-request.dto';
+import { StorageService } from '../storage/storage.service';
+import { diffRequest, findOrphans, Issue, Orphan } from './reconcile';
+import { createHash } from 'crypto';
+
+/** Who is asking. A citizen may only touch their own request; a notary may see all. */
+export type Actor = { notary?: { id: string }; citizen?: CitizenClaims };
+
+/** Fields kept out of every API response: the proof bytes and raw public signals are of no use to a client. */
+const HIDDEN_FIELDS = ['zkpProofJson', 'publicSignals'] as const;
+const view = (r: NotarizationRequestEntity) => {
+  const { zkpProofJson, publicSignals, ...rest } = r as any;
+  return rest as Omit<NotarizationRequestEntity, (typeof HIDDEN_FIELDS)[number]>;
+};
 
 @Injectable()
 export class NotarizationService {
@@ -17,165 +44,317 @@ export class NotarizationService {
     private blockchainService: BlockchainService,
     private sessionService: SessionService,
     private pkiService: PKIService,
+    private identityService: IdentityService,
+    private zkpService: ZkpService,
+    private config: ConfigService,
+    private citizenAuth: CitizenAuthService,
+    private auth: AuthService,
+    private storage: StorageService,
   ) {}
 
-  async initiateRequest(data: {
-    citizenDid: string;
-    citizenAddress: string;
-    docHash: string;
-    docName: string;
-    documentType: string;
-    zkpProof: any;
-  }) {
-    // 1. Create local DB record
-    const request = this.requestRepo.create({
-      citizenDid: data.citizenDid,
-      citizenAddress: data.citizenAddress,
-      docHash: data.docHash,
-      docName: data.docName,
-      documentType: data.documentType,
-      zkpProofJson: JSON.stringify(data.zkpProof.proof),
-      publicSignals: data.zkpProof.publicSignals.join(','),
-      citizenIdCommitmentHash: data.zkpProof.citizenIdCommitmentHash,
-      state: WorkflowState.INITIATED,
-    });
-    
-    const saved = await this.requestRepo.save(request);
+  /** Offline mode (no chain) exists only as an explicit opt-in for development; by default every step needs the chain. */
+  private get allowOffline(): boolean {
+    return this.config.get('allowOffline') === true;
+  }
 
-    // 2. Submit to blockchain if connected
+  private assertOnChain(request: NotarizationRequestEntity) {
+    if (this.allowOffline) return;
+    if (!this.blockchainService.isConnected || !request.onChainId) {
+      throw new ServiceUnavailableException('The blockchain is not available, so this step cannot be completed safely');
+    }
+  }
+
+  async initiateRequest(data: InitiateRequestDto) {
+    // 1. Wallet control: the citizen signed (address, DID, document, single-use nonce). Cheapest check first.
+    this.citizenAuth.verifyAndConsume(data.nonce, data.walletSignature, {
+      citizenAddress: data.citizenAddress,
+      citizenDid: data.citizenDid,
+      docHash: data.docHash,
+      documentType: data.documentType,
+    });
+
+    // 2. The BNeID Verifiable Credential (signature, issuer, expiry), bound to the DID the citizen claims
+    const vcResult = await this.identityService.verifyVC(data.vc);
+    if (!vcResult.valid) {
+      throw new BadRequestException(`Invalid Verifiable Credential: ${vcResult.errors.join(', ')}`);
+    }
+    if (data.vc.credentialSubject?.id !== data.citizenDid) {
+      throw new BadRequestException('Credential subject does not match citizenDid');
+    }
+
+    // 3. The zero-knowledge age proof: real Groth16 check + issuer key, year, min age, wallet and DID binding
+    const zk = await this.zkpService.verifyAgeProof(data.zkpProof, data.citizenAddress, data.citizenDid);
+    if (!zk.valid) {
+      throw new BadRequestException(`Invalid age proof: ${zk.error}`);
+    }
+    const signals = data.zkpProof.publicSignals.map(String);
+
+    if (!this.blockchainService.isConnected && !this.allowOffline) {
+      throw new ServiceUnavailableException('The blockchain is not available, so a request cannot be accepted right now');
+    }
+
+    // 3b. One document, one active notarization (the contract enforces the same rule; this gives a clear answer first)
+    const dup = await this.requestRepo.findOne({ where: { docHash: data.docHash } });
+    if (dup && dup.state !== WorkflowState.REVOKED) {
+      throw new ConflictException('This document already has an active notarization request');
+    }
+
+    // 4. The server picks the room code (a client-chosen one could collide with, or hijack, someone else's room)
+    const roomId = randomBytes(8).toString('hex');
+
+    // 5. On-chain first: a request that never reached the chain must not exist in the database
+    let onChainId: string | undefined;
     if (this.blockchainService.isConnected) {
       try {
         const { requestId } = await this.blockchainService.initiateRequest(
+          data.citizenAddress,
           data.citizenDid,
           data.docHash,
           data.documentType,
-          data.zkpProof
+          await this.zkpService.toSolidity(data.zkpProof),
         );
-        saved.onChainId = requestId;
-        await this.requestRepo.save(saved);
+        onChainId = requestId;
       } catch (err: any) {
         this.logger.error(`Blockchain initiate error: ${err.message}`);
-        // Fallback or leave onChainId null
+        if (/already has an active notarization/.test(err.message || '')) {
+          throw new ConflictException('This document already has an active notarization request');
+        }
+        throw new ServiceUnavailableException(`On-chain request failed: ${err.shortMessage || 'please try again'}`);
       }
     }
 
-    return saved;
+    const saved = await this.requestRepo.save(
+      this.requestRepo.create({
+        onChainId,
+        citizenDid: data.citizenDid,
+        citizenAddress: data.citizenAddress,
+        docHash: data.docHash,
+        docName: data.docName,
+        documentType: data.documentType,
+        videoRoomId: roomId,
+        zkpProofJson: JSON.stringify(data.zkpProof.proof),
+        publicSignals: signals.join(','),
+        citizenIdCommitmentHash: signals[4],
+        state: WorkflowState.INITIATED,
+      }),
+    );
+
+    // The citizen's access to this one request and its video room
+    const citizenToken = this.auth.issueCitizenToken({ requestId: saved.id, address: data.citizenAddress, roomId });
+    return { ...view(saved), citizenToken };
   }
 
-  async recordVideoSession(id: string, roomId?: string, directHash?: string) {
+  /**
+   * Seal the video session for this request. The evidence comes from the server's own session ledger
+   * (authenticated presence + received recordings); nothing the client sends is used as evidence.
+   */
+  async recordVideoSession(id: string, notary: { id: string }) {
     const request = await this.requestRepo.findOne({ where: { id } });
     if (!request) throw new NotFoundException('Request not found');
-
-    let videoSessionHash: string;
-    if (directHash) {
-      // Hash provided directly from client (video ended before session was sealed)
-      videoSessionHash = directHash;
-    } else if (roomId) {
-      // Seal the room session to get hash
-      try {
-        const result = await this.sessionService.sealSession(roomId);
-        videoSessionHash = result.videoSessionHash;
-      } catch {
-        // Session may not exist yet — generate hash from roomId
-        const { sha256 } = await import('@noble/hashes/sha256');
-        const { bytesToHex } = await import('@noble/hashes/utils');
-        videoSessionHash = bytesToHex(sha256(new TextEncoder().encode(`session:${roomId}:${Date.now()}`)));
-      }
-    } else {
-      // Fallback
-      videoSessionHash = '0x' + Date.now().toString(16).padStart(64, '0');
+    if (request.state !== WorkflowState.INITIATED) {
+      throw new BadRequestException('Invalid state transition to VIDEO_VERIFIED');
     }
+    if (!request.videoRoomId) throw new BadRequestException('This request has no video room');
+    this.assertOnChain(request);
 
-    request.videoRoomId = roomId;
-    request.videoSessionHash = videoSessionHash;
-    request.state = WorkflowState.VIDEO_VERIFIED;
-    const saved = await this.requestRepo.save(request);
-
-    if (this.blockchainService.isConnected && request.onChainId) {
-      try {
-        await this.blockchainService.recordVideoSession(
-          request.onChainId,
-          videoSessionHash,
-          Date.now() - 300000,
-          Date.now()
-        );
-      } catch (err: any) {
-        this.logger.error(`Blockchain record video error: ${err.message}`);
-      }
-    }
-
-    return saved;
-  }
-
-  async submitSignature(id: string, data: { signature: string; notaryDid: string; notaryAddress: string; caProvider: string; notaryId: string }) {
-    const request = await this.requestRepo.findOne({ where: { id } });
-    if (!request) throw new NotFoundException('Request not found');
-    
-    if (request.state !== WorkflowState.VIDEO_VERIFIED) {
-        throw new BadRequestException('Invalid state transition to SIGNED_CA');
-    }
-
-    const valResult = await this.pkiService.validateCASignature(data.signature, request.docHash, {
-      caProvider: data.caProvider,
-      notaryId: data.notaryId,
+    const seal = await this.sessionService.seal(request.videoRoomId, {
+      requestId: request.id,
+      docHash: request.docHash,
+      citizenDid: request.citizenDid,
+      notaryId: notary.id,
     });
 
-    if (!valResult.valid) {
+    // Chain first: if the on-chain record fails the request must not move forward
+    if (this.blockchainService.isConnected && request.onChainId) {
+      try {
+        await this.blockchainService.recordVideoSession(request.onChainId, seal.videoSessionHash, seal.startedAtUnix, seal.endedAtUnix);
+      } catch (err: any) {
+        this.logger.error(`Blockchain record video error: ${err.message}`);
+        throw new BadRequestException(`On-chain record failed: ${err.shortMessage || err.message}`);
+      }
+    }
+
+    request.videoSessionHash = seal.videoSessionHash;
+    request.state = WorkflowState.VIDEO_VERIFIED;
+    return view(await this.requestRepo.save(request));
+  }
+
+  /**
+   * The notary signs with the certificate their CA issued to them. The signed payload is built here from the
+   * stored request (document hash, video session hash, parties), so a signature is only ever about this request.
+   */
+  async submitSignature(id: string, notary: { id: string; did: string; address: string }) {
+    const request = await this.requestRepo.findOne({ where: { id } });
+    if (!request) throw new NotFoundException('Request not found');
+    if (request.state !== WorkflowState.VIDEO_VERIFIED) {
+      throw new BadRequestException('Invalid state transition to SIGNED_CA');
+    }
+
+    this.assertOnChain(request);
+
+    const caProvider = await this.pkiService.caOfNotary(notary.id);
+    if (!caProvider) throw new BadRequestException('No certificate for this notary');
+
+    const payload: SignedPayload = {
+      v: 1,
+      requestId: request.id,
+      docHash: request.docHash,
+      videoSessionHash: request.videoSessionHash,
+      citizenDid: request.citizenDid,
+      notaryDid: notary.did,
+      caProvider,
+      signedAt: new Date().toISOString(),
+    };
+    const envelope = await this.pkiService.signAsNotary(notary.id, payload);
+
+    // Never store a signature that does not validate
+    const check = await this.pkiService.validateEnvelope(envelope, {
+      requestId: request.id,
+      docHash: request.docHash,
+      videoSessionHash: request.videoSessionHash,
+      citizenDid: request.citizenDid,
+    });
+    if (!check.valid) {
+      this.logger.error(`Signature self-check failed: ${check.errors.join('; ')}`);
       throw new BadRequestException('Invalid CA Signature');
     }
 
-    request.caSignature = data.signature;
-    request.notaryDid = data.notaryDid;
-    request.notaryAddress = data.notaryAddress;
-    request.state = WorkflowState.SIGNED_CA;
-    const saved = await this.requestRepo.save(request);
-
     if (this.blockchainService.isConnected && request.onChainId) {
-        try {
-            await this.blockchainService.submitCASignature(request.onChainId, data.signature, data.notaryDid);
-        } catch (err: any) {
-            this.logger.error(`Blockchain submit signature error: ${err.message}`);
-        }
+      try {
+        await this.blockchainService.submitCASignature(request.onChainId, envelope.signature, notary.did);
+      } catch (err: any) {
+        this.logger.error(`Blockchain submit signature error: ${err.message}`);
+        throw new BadRequestException(`On-chain signature failed: ${err.shortMessage || err.message}`);
+      }
     }
 
-    return saved;
+    request.caSignature = envelope.signature;
+    request.caEnvelope = JSON.stringify(envelope);
+    request.notaryDid = notary.did;
+    request.notaryAddress = notary.address;
+    request.state = WorkflowState.SIGNED_CA;
+    return view(await this.requestRepo.save(request));
   }
 
-  async mintNotarization(id: string, ipfsCid?: string) {
+  /** The document is encrypted and stored once, only if it is exactly the file the citizen committed to (docHash). */
+  async storeDocument(id: string, file: { buffer: Buffer; originalname?: string }, actor: Actor) {
     const request = await this.requestRepo.findOne({ where: { id } });
     if (!request) throw new NotFoundException('Request not found');
-    
-    if (request.state !== WorkflowState.SIGNED_CA) {
-        throw new BadRequestException('Invalid state transition to MINTED');
+    this.assertCanRead(request, actor);
+    if (request.state === WorkflowState.NOTARIZED_MINTED || request.state === WorkflowState.REVOKED) {
+      throw new BadRequestException('This request is closed');
     }
+    if (request.ipfsCid) throw new ConflictException('The document for this request was already uploaded');
+    if (!file?.buffer?.length) throw new BadRequestException('No file provided');
 
-    request.ipfsCid = ipfsCid || request.ipfsCid || `Qm${id.replace(/-/g, '').slice(0, 44)}`;
-    request.state = WorkflowState.NOTARIZED_MINTED;
-
-    if (this.blockchainService.isConnected && request.onChainId) {
-        try {
-            const { tokenId } = await this.blockchainService.mintNotarization(request.onChainId, request.ipfsCid, request.citizenDid);
-            request.sbtTokenId = tokenId;
-        } catch (err: any) {
-            this.logger.error(`Blockchain mint error: ${err.message}`);
-            request.sbtTokenId = Math.floor(Math.random() * 10000).toString();
-        }
-    } else {
-        // Mock token ID for DB-only mode
-        request.sbtTokenId = Math.floor(Math.random() * 10000).toString();
+    const hash = '0x' + createHash('sha256').update(file.buffer).digest('hex');
+    if (hash !== request.docHash) {
+      throw new BadRequestException('This file is not the document the request was created for (hash mismatch)');
     }
-
-    return this.requestRepo.save(request);
+    const stored = await this.storage.put(file.buffer, `doc:${request.id}`);
+    request.ipfsCid = stored.cid;
+    request.docSize = file.buffer.length;
+    request.docBackend = stored.backend;
+    return view(await this.requestRepo.save(request));
   }
 
-  async getRequest(id: string) {
+  async readDocument(id: string, actor: Actor): Promise<Buffer> {
+    const request = await this.requestRepo.findOne({ where: { id } });
+    if (!request) throw new NotFoundException('Request not found');
+    this.assertCanRead(request, actor);
+    if (!request.ipfsCid) throw new NotFoundException('No document has been uploaded for this request');
+    try {
+      return await this.storage.get(request.ipfsCid, `doc:${request.id}`);
+    } catch (err: any) {
+      this.logger.error(`Document read failed for ${id}: ${err.message}`);
+      throw new ServiceUnavailableException('The stored document could not be read or failed its integrity check');
+    }
+  }
+
+  async mintNotarization(id: string) {
+    const request = await this.requestRepo.findOne({ where: { id } });
+    if (!request) throw new NotFoundException('Request not found');
+
+    if (request.state !== WorkflowState.SIGNED_CA) {
+      throw new BadRequestException('Invalid state transition to MINTED');
+    }
+    this.assertOnChain(request);
+
+    // The CID on-chain is the one of the document the citizen uploaded; the caller cannot choose another
+    if (!request.ipfsCid) throw new BadRequestException('The document has not been uploaded yet');
+
+    if (this.blockchainService.isConnected && request.onChainId) {
+      try {
+        const { tokenId } = await this.blockchainService.mintNotarization(request.onChainId, request.ipfsCid);
+        request.sbtTokenId = tokenId;
+      } catch (err: any) {
+        // Never fabricate a token ID: the request stays SIGNED_CA so the mint can be retried.
+        this.logger.error(`Blockchain mint error: ${err.message}`);
+        throw new BadRequestException(`On-chain mint failed: ${err.shortMessage || err.message}`);
+      }
+    } else {
+      // Only reachable with OFFLINE_MODE=true (development): there is no real token, so say so
+      request.sbtTokenId = `offline-${randomBytes(4).toString('hex')}`;
+    }
+    request.state = WorkflowState.NOTARIZED_MINTED;
+
+    return view(await this.requestRepo.save(request));
+  }
+
+  /**
+   * Compare every database row that has an on-chain id with the chain (the source of truth) and list chain requests
+   * that have no row. With `repair`, rows that are merely behind the chain (a transaction succeeded but the database
+   * write after it failed) are brought up to date; anything else is only reported.
+   */
+  async reconcile(repair = false): Promise<{ checked: number; issues: (Issue & { repaired: boolean })[]; orphans: Orphan[] }> {
+    try {
+      await this.blockchainService.assertReachable();
+    } catch {
+      throw new ServiceUnavailableException('The blockchain is not reachable, so nothing can be compared');
+    }
+    const rows = await this.requestRepo.find();
+    const onChain = rows.filter((r) => r.onChainId);
+    const issues: (Issue & { repaired: boolean })[] = [];
+    for (const row of onChain) {
+      const chain = await this.blockchainService.getRequest(row.onChainId);
+      const issue = diffRequest(row, chain && { docHash: chain.docHash, state: chain.state, sbtTokenId: chain.sbtTokenId, ipfsCid: chain.ipfsCid });
+      if (!issue) continue;
+      let repaired = false;
+      if (repair && issue.kind === 'DB_BEHIND' && issue.patch) {
+        await this.requestRepo.save(Object.assign(row, issue.patch));
+        repaired = true;
+        this.logger.warn(`Reconciled ${row.id}: ${issue.detail}`);
+      }
+      issues.push({ ...issue, repaired });
+    }
+    const fromBlock = Number(this.config.get('workflowDeployBlock') ?? 0);
+    const orphans = findOrphans(await this.blockchainService.listRequestEvents(fromBlock), rows);
+    return { checked: onChain.length, issues, orphans };
+  }
+
+  /** A citizen may read only the request their token was issued for; a notary may read any. */
+  private assertCanRead(req: NotarizationRequestEntity, actor?: Actor) {
+    if (actor?.notary) return;
+    if (actor?.citizen && actor.citizen.requestId === req.id) return;
+    throw new ForbiddenException('You do not have access to this request');
+  }
+
+  async getRequest(id: string, actor?: Actor) {
     const req = await this.requestRepo.findOne({ where: { id } });
     if (!req) throw new NotFoundException('Request not found');
-    return req;
+    this.assertCanRead(req, actor);
+    return view(req);
+  }
+
+  async getRequestByRoom(roomId: string, actor?: Actor) {
+    const req = await this.requestRepo.findOne({ where: { videoRoomId: roomId }, order: { createdAt: 'DESC' } });
+    if (!req) throw new NotFoundException('No request for this room');
+    this.assertCanRead(req, actor);
+    return view(req);
   }
 
   async listRequests() {
-    return this.requestRepo.find({ order: { createdAt: 'DESC' } });
+    return (await this.requestRepo.find({ order: { createdAt: 'DESC' } })).map(view);
   }
 
   async verifyByTokenId(tokenId: string) {
@@ -184,7 +363,9 @@ export class NotarizationService {
       try {
         const record = await this.blockchainService.getSBTRecord(tokenId);
         if (record) {
-          return { source: 'blockchain', tokenId, record, valid: true };
+          const req = await this.requestRepo.findOne({ where: { sbtTokenId: tokenId } });
+          const evidence = req ? await this.evidenceOf(req, record.notarySignature) : {};
+          return { source: 'blockchain', tokenId, record, valid: true, ...evidence };
         }
       } catch (err: any) {
         this.logger.warn(`On-chain lookup failed: ${err.message}`);
@@ -194,6 +375,7 @@ export class NotarizationService {
     const req = await this.requestRepo.findOne({ where: { sbtTokenId: tokenId } });
     if (!req) throw new NotFoundException(`No notarization found for token ID ${tokenId}`);
     return {
+      ...(await this.evidenceOf(req)),
       source: 'database',
       tokenId,
       valid: req.state === WorkflowState.NOTARIZED_MINTED,
@@ -211,10 +393,13 @@ export class NotarizationService {
     };
   }
 
-  async verifyByDocHash(docHash: string) {
-    const req = await this.requestRepo.findOne({ where: { docHash } });
+  async verifyByDocHash(rawDocHash: string) {
+    const docHash = rawDocHash.toLowerCase();
+    // A document can be notarized again after a revocation: report the live notarization if there is one
+    const req = await this.requestRepo.findOne({ where: { docHash }, order: { createdAt: 'DESC' } });
     if (!req) throw new NotFoundException(`No notarization found for document hash ${docHash}`);
     return {
+      ...(await this.evidenceOf(req)),
       source: 'database',
       tokenId: req.sbtTokenId,
       valid: req.state === WorkflowState.NOTARIZED_MINTED,
@@ -230,5 +415,36 @@ export class NotarizationService {
         legalReference: 'Luật Công chứng 2024',
       },
     };
+  }
+
+  /**
+   * Independent re-check of the stored evidence: the CA signature (certificate chain, revocation, content),
+   * that it equals the signature recorded on-chain, and a summary of the sealed video session.
+   */
+  private async evidenceOf(req: NotarizationRequestEntity, onChainSignature?: string) {
+    let caValidation: any = null;
+    if (req.caEnvelope) {
+      try {
+        const envelope: CaEnvelope = JSON.parse(req.caEnvelope);
+        caValidation = await this.pkiService.validateEnvelope(envelope, {
+          requestId: req.id,
+          docHash: req.docHash,
+          videoSessionHash: req.videoSessionHash,
+          citizenDid: req.citizenDid,
+        });
+        if (onChainSignature !== undefined) {
+          const onChainHex = String(onChainSignature).replace(/^0x/, '').toLowerCase();
+          caValidation.matchesOnChain = onChainHex === envelope.signature.toLowerCase();
+          if (!caValidation.matchesOnChain) {
+            caValidation.valid = false;
+            caValidation.errors = [...caValidation.errors, 'Signature differs from the one recorded on-chain'];
+          }
+        }
+      } catch {
+        caValidation = { valid: false, errors: ['Stored signature could not be read'] };
+      }
+    }
+    const videoSession = req.videoRoomId ? await this.sessionService.getEvidence(req.videoRoomId) : null;
+    return { caValidation, videoSession };
   }
 }

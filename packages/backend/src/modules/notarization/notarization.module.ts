@@ -6,6 +6,9 @@ import { NotarizationController } from './notarization.controller';
 import { BlockchainModule } from '../blockchain/blockchain.module';
 import { SessionModule } from '../session/session.module';
 import { PKIModule } from '../pki/pki.module';
+import { IdentityModule } from '../identity/identity.module';
+import { AuthModule } from '../auth/auth.module';
+import { StorageModule } from '../storage/storage.module';
 
 @Module({
   imports: [
@@ -13,6 +16,9 @@ import { PKIModule } from '../pki/pki.module';
     BlockchainModule,
     SessionModule,
     PKIModule,
+    IdentityModule,
+    AuthModule,
+    StorageModule,
   ],
   providers: [NotarizationService],
   controllers: [NotarizationController],

@@ -25,25 +25,51 @@ async function main() {
   const workflow = await Workflow.deploy(
     await sbt.getAddress(),
     await verifier.getAddress(),
-    deployer.address
+    deployer.address,
+    // A change of default admin must wait this long (seconds) before it can be accepted
+    Number(process.env.ADMIN_TRANSFER_DELAY ?? 86400)
   );
   await workflow.waitForDeployment();
   console.log('NotarizationWorkflow:', await workflow.getAddress());
   
   // 4. Update SBT's workflow address
-  await sbt.setWorkflowContract(await workflow.getAddress());
+  await (await sbt.setWorkflowContract(await workflow.getAddress())).wait();
+  // From now on not even the owner can re-point the only minting authority
+  await (await sbt.lockWorkflow()).wait();
   
   // 5. Grant notary roles
   const NOTARY_ROLE = ethers.keccak256(ethers.toUtf8Bytes('NOTARY_ROLE'));
   await workflow.grantRole(NOTARY_ROLE, notary1.address);
   await workflow.grantRole(NOTARY_ROLE, notary2.address);
+  // The backend relays notary actions on-chain using the deployer key, so it needs NOTARY_ROLE too.
+  await workflow.grantRole(NOTARY_ROLE, deployer.address);
+  console.log('Backend relayer (deployer) granted NOTARY_ROLE:', deployer.address);
   console.log('Notary1:', notary1.address);
   console.log('Notary2:', notary2.address);
   
-  // 6. Enable mock ZKP mode for development
-  await workflow.setMockZKPMode(true);
-  console.log('Mock ZKP mode: ENABLED for development');
-  
+  // 6. Trust the BNeID issuer's BabyJubJub key: age proofs are only accepted if the issuer signed the attestation.
+  //    Take it from the running issuer service, or from ISSUER_ZK_PUBKEY_X / ISSUER_ZK_PUBKEY_Y.
+  let issuerKey: { x: string; y: string } | undefined;
+  if (process.env.ISSUER_ZK_PUBKEY_X && process.env.ISSUER_ZK_PUBKEY_Y) {
+    issuerKey = { x: process.env.ISSUER_ZK_PUBKEY_X, y: process.env.ISSUER_ZK_PUBKEY_Y };
+  } else {
+    const issuerUrl = process.env.MOCK_BNEID_URL || 'http://localhost:3001';
+    try {
+      const res = await fetch(`${issuerUrl}/api/bneid/credentials/issuer-info`);
+      issuerKey = (await res.json()).zkPublicKey;
+    } catch {
+      /* handled below */
+    }
+  }
+  if (!issuerKey?.x || !issuerKey?.y) {
+    throw new Error(
+      'Cannot determine the issuer ZK public key. Start the mock BNeID issuer (npm run dev:issuer) ' +
+        'or set ISSUER_ZK_PUBKEY_X and ISSUER_ZK_PUBKEY_Y.',
+    );
+  }
+  await (await workflow.setTrustedIssuerKey(issuerKey.x, issuerKey.y)).wait();
+  console.log('Trusted issuer ZK key set:', issuerKey.x.slice(0, 12) + '…');
+
   // 7. Save deployment addresses
   const deployment = {
     network: 'localhost',
@@ -61,7 +87,7 @@ async function main() {
     },
   };
   
-  const deploymentPath = path.join(__dirname, '../deployments/localhost.json');
+  const deploymentPath = process.env.DEPLOYMENT_FILE || path.join(__dirname, '../deployments/localhost.json');
   fs.mkdirSync(path.dirname(deploymentPath), { recursive: true });
   fs.writeFileSync(deploymentPath, JSON.stringify(deployment, null, 2));
   console.log('\n✓ Deployment saved to:', deploymentPath);
@@ -69,4 +95,7 @@ async function main() {
   console.log(JSON.stringify(deployment.contracts, null, 2));
 }
 
-main().catch(console.error);
+main().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

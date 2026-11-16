@@ -26,11 +26,6 @@ export class VCIssuerService {
   }
 
   async issueIdentityCredential(citizen: MockCitizen, holderDid: string): Promise<IssuedCredential> {
-    const currentYear = new Date().getFullYear();
-    const isAbove18 = currentYear - citizen.birthYear >= 18;
-    const citizenIdHashHex = Array.from(sha256(new TextEncoder().encode(citizen.citizenId)))
-      .map(b => b.toString(16).padStart(2, '0')).join('');
-    
     const provinceCode = citizen.citizenId.substring(0, 3);
     const provinceMap: Record<string, string> = { '001': 'Hanoi', '079': 'Ho Chi Minh', '031': 'Hai Phong', '025': 'Thai Binh' };
     const residenceProvince = provinceMap[provinceCode] || 'Unknown';
@@ -48,11 +43,9 @@ export class VCIssuerService {
       expirationDate: new Date(Date.now() + 5 * 365 * 24 * 60 * 60 * 1000).toISOString(),
       credentialSubject: {
         id: holderDid,
-        citizenIdHash: citizenIdHashHex,
+        // Data minimisation: no birth year, no ID number (or hash of it), no address.
+        // Age is proven in zero knowledge from a separate private attestation (see ZkAttestationService).
         fullName: citizen.fullName,
-        birthYear: citizen.birthYear,
-        isAbove18,
-        address: citizen.address,
         nationality: 'Vietnamese',
         residenceProvince,
         credentialStatus: {

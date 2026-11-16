@@ -1,127 +1,112 @@
 'use client';
-import { useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { useRoomRequest } from '@/lib/useRoomRequest';
+import { verifyByTokenId, getCitizenToken } from '@/lib/api';
 import { useWallet } from '@/contexts/WalletContext';
 import { useVC } from '@/contexts/VCContext';
 import { VideoCall } from '@/components/VideoCall';
 import { SBTCertificate } from '@/components/SBTCertificate';
-import { motion } from 'framer-motion';
+import { ProgressList } from '@/components/ProgressList';
+import { AlertTriangle } from 'lucide-react';
+
+const STEPS = [
+  { title: 'Request sent', desc: 'Your document and age confirmation have been received.' },
+  { title: 'Video session with the notary', desc: 'The notary checks your identity and your document.' },
+  { title: 'Notary signs', desc: 'The notary signs digitally to confirm the document.' },
+  { title: 'Certificate issued', desc: 'Your electronic certificate has been issued to you.' },
+];
 
 export default function CitizenRoom() {
   const params = useParams();
   const roomId = params.roomId as string;
+  const router = useRouter();
   const { address } = useWallet();
   const { holderDid } = useVC();
-  
-  const [sessionHash, setSessionHash] = useState<string | null>(null);
-  const [isCompleted, setIsCompleted] = useState(false);
-  const [mockSbtData, setMockSbtData] = useState<any>(null);
 
-  // In a real app, this would be triggered by a socket event from the backend
-  // when the notary mints the SBT
-  const simulateCompletion = () => {
-    setIsCompleted(true);
-    setMockSbtData({
-      tokenId: '1024',
-      docHash: '0x3a4b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b',
-      timestamp: Math.floor(Date.now() / 1000).toString(),
-      notaryDid: 'did:notary:vnpt_ca_01',
-      documentType: 'Property Deed'
-    });
-  };
+  // Same backend request the notary updates, polled so both sides show the same progress.
+  const { request, notFound, unreachable, step } = useRoomRequest(roomId);
+  const isCompleted = step >= 4;
+  const [sbtData, setSbtData] = useState<any>(null);
+
+  // Once finished, load the real certificate instead of showing placeholder data.
+  useEffect(() => {
+    if (!isCompleted || !request?.sbtTokenId || sbtData) return;
+    verifyByTokenId(request.sbtTokenId)
+      .then((res) => {
+        const rec = res.record || {};
+        const ts = /^\d+$/.test(String(rec.digitalTimestamp))
+          ? String(rec.digitalTimestamp)
+          : String(Math.floor(new Date(rec.digitalTimestamp).getTime() / 1000));
+        setSbtData({
+          tokenId: String(res.tokenId ?? request.sbtTokenId),
+          docHash: rec.docHash,
+          timestamp: ts,
+          notaryDid: rec.notaryDid,
+          documentType: rec.documentType,
+        });
+      })
+      .catch(() => {});
+  }, [isCompleted, request?.sbtTokenId, sbtData]);
+
+  const problem = notFound
+    ? 'No notarization request is linked to this room. Please check the room code or send a new request.'
+    : unreachable
+      ? 'Cannot reach the server. This page will retry automatically.'
+      : '';
 
   return (
-    <div className="flex-1 container mx-auto px-4 py-8 flex flex-col lg:flex-row gap-6 h-[calc(100vh-80px)]">
-      {/* Main Video Area */}
-      <div className="flex-1 flex flex-col bg-primary-card/50 rounded-2xl border border-border-default overflow-hidden">
-        <div className="p-4 border-b border-border-default bg-primary-card flex justify-between items-center">
-          <div className="flex items-center gap-3">
-            <div className="w-3 h-3 rounded-full bg-red-500 animate-pulse"></div>
-            <h2 className="font-bold">Notarization Session</h2>
-          </div>
-          <div className="bg-primary-bg px-3 py-1 rounded font-mono text-sm text-accent-primary">
-            Room: {roomId}
-          </div>
+    <div className="flex-1 container mx-auto px-4 py-8 flex flex-col lg:flex-row gap-6">
+      {/* Main area */}
+      <div className="flex-1 glass-card rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-border-default flex flex-wrap justify-between items-center gap-2">
+          <h1 className="font-bold text-lg">{isCompleted ? 'Notarization complete' : 'Online notarization room'}</h1>
+          <span className="text-sm text-text-secondary">
+            Room code: <span className="font-mono font-semibold text-text-primary">{roomId}</span>
+          </span>
         </div>
-        
-        <div className="flex-1 p-4 flex flex-col justify-center items-center relative">
+
+        <div className="p-5">
           {!isCompleted ? (
-            <div className="w-full max-w-4xl">
-              <VideoCall 
-                roomId={roomId} 
-                role="citizen" 
-                userAddress={address || ''} 
-                userDid={holderDid || ''}
-                onSessionReady={(hash) => {
-                  setSessionHash(hash);
-                  // For demo purposes, auto-complete shortly after call ends
-                  setTimeout(simulateCompletion, 3000);
-                }}
-              />
-            </div>
+            <>
+              <VideoCall roomId={roomId} role="citizen" userAddress={address || ''} userDid={holderDid || ''} authToken={getCitizenToken(roomId)} />
+              <p className="mt-5 text-sm text-text-secondary text-center">
+                Keep this page open. When the notary joins the room, the call connects automatically.
+              </p>
+            </>
           ) : (
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.9 }} 
-              animate={{ opacity: 1, scale: 1 }}
-              className="w-full flex justify-center py-10"
-            >
-              {mockSbtData && <SBTCertificate {...mockSbtData} />}
-            </motion.div>
+            <div className="flex justify-center py-4">
+              {sbtData ? <SBTCertificate {...sbtData} /> : <p className="text-text-secondary">Loading certificate…</p>}
+            </div>
           )}
         </div>
       </div>
 
-      {/* Sidebar */}
-      <div className="w-full lg:w-80 flex flex-col gap-4">
-        <div className="glass-card rounded-2xl p-5 border border-border-default">
-          <h3 className="font-bold mb-4 uppercase text-xs tracking-wider text-text-secondary">Request Status</h3>
-          
-          <ul className="space-y-4">
-            <li className="flex items-start gap-3">
-              <div className="mt-0.5 w-5 h-5 rounded-full bg-status-success/20 text-status-success flex items-center justify-center text-xs border border-status-success/50">✓</div>
-              <div>
-                <p className="text-sm font-medium">Request Created</p>
-                <p className="text-xs text-text-secondary">ZKP Verified</p>
-              </div>
-            </li>
-            <li className="flex items-start gap-3">
-              <div className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center text-xs border ${sessionHash ? 'bg-status-success/20 text-status-success border-status-success/50' : 'bg-accent-primary/20 text-accent-primary border-accent-primary/50'}`}>
-                {sessionHash ? '✓' : '2'}
-              </div>
-              <div>
-                <p className="text-sm font-medium">Video Verification</p>
-                <p className="text-xs text-text-secondary">{sessionHash ? 'Session recorded & hashed' : 'In progress...'}</p>
-              </div>
-            </li>
-            <li className="flex items-start gap-3">
-              <div className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center text-xs border ${isCompleted ? 'bg-status-success/20 text-status-success border-status-success/50' : 'bg-primary-bg text-slate-500 border-slate-700'}`}>
-                {isCompleted ? '✓' : '3'}
-              </div>
-              <div>
-                <p className="text-sm font-medium">Notary Signature</p>
-                <p className="text-xs text-text-secondary">{isCompleted ? 'Signed with CA' : 'Waiting for notary...'}</p>
-              </div>
-            </li>
-            <li className="flex items-start gap-3">
-              <div className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center text-xs border ${isCompleted ? 'bg-status-success/20 text-status-success border-status-success/50' : 'bg-primary-bg text-slate-500 border-slate-700'}`}>
-                {isCompleted ? '✓' : '4'}
-              </div>
-              <div>
-                <p className="text-sm font-medium">Mint SBT</p>
-                <p className="text-xs text-text-secondary">{isCompleted ? 'Token minted on-chain' : 'Pending...'}</p>
-              </div>
-            </li>
-          </ul>
+      {/* Progress */}
+      <aside className="w-full lg:w-80 space-y-4">
+        <div className="glass-card rounded-xl p-5">
+          <h2 className="font-bold mb-4">Your progress</h2>
+          {problem && (
+            <div role="alert" className="mb-4 flex gap-2 p-3 rounded-lg border border-status-warning/40 bg-status-warning/10 text-status-warning text-xs">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{problem}</span>
+            </div>
+          )}
+          <ProgressList items={STEPS} done={request ? step : 0} />
         </div>
-        
+
         {isCompleted && (
-          <div className="glass-card rounded-2xl p-5 border border-status-success/30 bg-status-success/5">
-            <h3 className="font-bold text-status-success mb-2">Process Complete</h3>
-            <p className="text-sm text-text-secondary mb-4">Your document has been successfully notarized. The SBT is now in your wallet.</p>
-            <button className="btn-primary w-full text-sm">Return to Dashboard</button>
+          <div className="glass-card rounded-xl p-5 border-status-success/40">
+            <h2 className="font-bold text-status-success mb-1">All done</h2>
+            <p className="text-sm text-text-secondary mb-4">
+              Your document has been notarized. You can save or print this certificate.
+            </p>
+            <button onClick={() => router.push('/citizen/wallet')} className="btn-primary w-full text-sm">
+              Back to my profile
+            </button>
           </div>
         )}
-      </div>
+      </aside>
     </div>
   );
 }

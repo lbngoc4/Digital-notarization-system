@@ -6,27 +6,41 @@ export interface ZKProof {
   curve: 'bn128';
 }
 
-export interface ZKPublicSignals {
-  isAbove18: string; // '1' or '0'
-  citizenIdCommitmentHash: string; // Poseidon hash as field element string
-  currentYear: string;
+/** Order of the circuit's public signals (and of the Solidity verifier's `uint[7]`). */
+export const PUBLIC_SIGNALS = ['issuerAx', 'issuerAy', 'currentYear', 'minAge', 'commitment', 'holderAddress', 'didHash'] as const;
+export type PublicSignals = [string, string, string, string, string, string, string];
+
+/** ZK-friendly attestation signed by the BNeID issuer (EdDSA-Poseidon over BabyJubJub). */
+export interface ZkAttestation {
+  birthYear: string;
+  citizenId: string;
+  /** sha256(holder DID) >> 8: the DID this attestation was issued to */
+  didHash: string;
+  signature: { R8x: string; R8y: string; S: string };
+  issuerPublicKey: { x: string; y: string };
 }
 
 export interface ZKProofPackage {
   proof: ZKProof;
-  publicSignals: string[]; // [isAbove18, citizenIdCommitmentHash, currentYear]
+  /** [issuerAx, issuerAy, currentYear, minAge, commitment, holderAddress, didHash] as decimal strings */
+  publicSignals: PublicSignals;
+  /** Poseidon(citizenId, secret): pseudonymous identity commitment (also publicSignals[4]) */
+  commitment: string;
+  /** Arguments for NotarizationWorkflow.initiateRequest, as 0x-hex strings */
   solidityCalldata: {
     pA: [string, string];
     pB: [[string, string], [string, string]];
     pC: [string, string];
-    pubSignals: [string, string, string];
+    pubSignals: PublicSignals;
   };
 }
 
 export interface ProverInput {
-  birthYear: number;
+  attestation: ZkAttestation;
+  /** Holder's random secret (decimal or 0x-hex, < BN254 field). Never leaves the holder. */
+  secret: string;
   currentYear: number;
-  citizenIdSecret: string; // hex string
-  rawCitizenId: string; // numeric string representation of the citizen ID
-  minAge: number; // 18
+  /** Wallet address the proof is bound to */
+  holderAddress: string;
+  minAge?: number;
 }

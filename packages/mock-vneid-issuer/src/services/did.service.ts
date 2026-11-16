@@ -1,5 +1,7 @@
 import * as ed from '@noble/ed25519';
 import { sha256 } from '@noble/hashes/sha256';
+import * as fs from 'fs';
+import * as path from 'path';
 
 export interface IssuerKeyPair {
   privateKey: Uint8Array;
@@ -30,8 +32,27 @@ function encodeBase58(buffer: Uint8Array): string {
 }
 
 export class DIDService {
+  /**
+   * Load the issuer keypair from disk, or create and persist one on first run.
+   * Keeps the issuer DID stable across restarts so previously issued VCs stay valid.
+   */
+  static async loadOrCreateIssuerKeypair(file = path.join(process.cwd(), '.issuer-key.json')): Promise<IssuerKeyPair> {
+    let privateKey: Uint8Array;
+    try {
+      privateKey = Uint8Array.from(Buffer.from(JSON.parse(fs.readFileSync(file, 'utf8')).privateKey, 'hex'));
+      if (privateKey.length !== 32) throw new Error('bad key length');
+    } catch {
+      privateKey = ed.utils.randomPrivateKey();
+      fs.writeFileSync(file, JSON.stringify({ privateKey: Buffer.from(privateKey).toString('hex') }), { mode: 0o600 });
+    }
+    return DIDService.keypairFromPrivateKey(privateKey);
+  }
+
   static async generateIssuerKeypair(): Promise<IssuerKeyPair> {
-    const privateKey = ed.utils.randomPrivateKey();
+    return DIDService.keypairFromPrivateKey(ed.utils.randomPrivateKey());
+  }
+
+  private static async keypairFromPrivateKey(privateKey: Uint8Array): Promise<IssuerKeyPair> {
     const publicKey = await ed.getPublicKeyAsync(privateKey);
     
     // Prefix with ed25519 multicodec (0xed01)

@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # The circuit compiler. Same version the project was developed with; cached after the first build.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        id: circom-cache
+        with:
+          path: ~/.cargo/bin/circom
+          key: circom-2.2.3-${{ runner.os }}
+      - name: Install circom 2.2.3
+        if: steps.circom-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/iden3/circom.git --tag v2.2.3 circom
+
+      - run: npm ci
+
+      # Builds the circuit, the Groth16 keys, the Solidity verifier and the browser artifacts
+      - name: Build circuit and verifier
+        run: npm run zkp:compile
+
+      - name: ZKP circuit tests (real proofs)
+        run: npm run zkp:test
+
+      - name: Smart contract tests
+        run: npm run contracts:test
+
+      - name: Backend type check
+        run: npm run typecheck --workspace=packages/backend
+
+      - name: Backend unit tests with coverage
+        run: npm run test:cov --workspace=packages/backend
+
+      - name: Frontend build (type check and compile)
+        run: npm run build --workspace=packages/frontend
+
+      # Starts its own chain, issuer and backend on free ports, deploys, and runs the full flow with real proofs
+      - name: End-to-end flow
+        run: npm run test:e2e --workspace=packages/backend
+
+      - name: Keep logs when the end-to-end run fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: /tmp/notarization-e2e-*/
+          if-no-files-found: ignore

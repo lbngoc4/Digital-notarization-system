@@ -1,0 +1,11 @@
+[
+  {
+    "id": "notary-1",
+    "username": "notary1",
+    "passwordHash": "scrypt$16384$8$1$<salt>$<hash>   <- output of: npm run hash-password --workspace=packages/backend -- \"a long password\"",
+    "name": "Nguyen Thi Lan",
+    "did": "did:notary:vnpt_ca_01",
+    "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+    "caProvider": "VNPT-CA"
+  }
+]

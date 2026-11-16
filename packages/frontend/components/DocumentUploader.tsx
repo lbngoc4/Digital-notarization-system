@@ -1,46 +1,51 @@
 'use client';
 import { useState, useRef } from 'react';
-import { Upload, File, X, Check, FileText } from 'lucide-react';
+import { Upload, File, X, Check, Loader2 } from 'lucide-react';
 import { computeDocumentHash } from '@/lib/zkp';
 
 interface DocumentUploaderProps {
-  onUploadSuccess: (data: { file: File, docHash: string, documentType: string }) => void;
+  onUploadSuccess: (data: { file: File; docHash: string; documentType: string }) => void;
 }
+
+// code = what is stored and sent to the server; label = what the citizen sees
+const DOC_TYPES = [
+  { code: 'PROPERTY_DEED', label: 'Property deed' },
+  { code: 'WILL', label: 'Will' },
+  { code: 'POWER_OF_ATTORNEY', label: 'Power of attorney' },
+  { code: 'BUSINESS_CONTRACT', label: 'Business contract' },
+  { code: 'MARRIAGE_CERTIFICATE', label: 'Marriage certificate' },
+  { code: 'OTHER', label: 'Other' },
+];
+
+const MAX_SIZE = 10 * 1024 * 1024; // 10 MB
 
 export function DocumentUploader({ onUploadSuccess }: DocumentUploaderProps) {
   const [file, setFile] = useState<File | null>(null);
   const [docHash, setDocHash] = useState<string>('');
-  const [docType, setDocType] = useState<string>('Property Deed');
+  const [docType, setDocType] = useState<string>(DOC_TYPES[0].code);
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [error, setError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const docTypes = [
-    'Property Deed', 'Will', 'Power of Attorney', 'Business Contract', 'Marriage Certificate', 'Other'
-  ];
-
   const handleFile = async (selectedFile: File) => {
+    setError('');
+    if (selectedFile.size > MAX_SIZE) {
+      setError('The file is too large. Please choose a file under 10 MB.');
+      return;
+    }
     setFile(selectedFile);
+    setDocHash('');
     setIsProcessing(true);
     try {
-      // Small delay to show UI state
-      await new Promise(r => setTimeout(r, 800));
-      const hash = await computeDocumentHash(selectedFile);
-      setDocHash(hash);
+      setDocHash(await computeDocumentHash(selectedFile));
     } catch (e) {
       console.error(e);
+      setFile(null);
+      setError('This file could not be read. Please try another file.');
     } finally {
       setIsProcessing(false);
     }
-  };
-
-  const onDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
-
-  const onDragLeave = () => {
-    setIsDragging(false);
   };
 
   const onDrop = (e: React.DragEvent) => {
@@ -51,113 +56,96 @@ export function DocumentUploader({ onUploadSuccess }: DocumentUploaderProps) {
     }
   };
 
-  const handleContinue = () => {
-    if (file && docHash) {
-      onUploadSuccess({ file, docHash, documentType: docType });
-    }
+  const formatSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  const formatSize = (bytes: number) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
+  const ready = !!file && !!docHash && !isProcessing;
 
   return (
-    <div className="glass-card rounded-2xl p-6 border border-border-default">
-      <h3 className="text-xl font-bold mb-6 flex items-center gap-2">
-        <FileText className="text-accent-primary" />
-        Document Details
-      </h3>
+    <div className="glass-card rounded-xl p-6">
+      <h2 className="text-xl font-bold mb-5">Upload the document to notarize</h2>
 
-      <div className="mb-6">
-        <label className="block text-sm font-medium text-text-secondary mb-2 uppercase tracking-wide">
-          Document Type
-        </label>
-        <div className="relative">
-          <select 
-            value={docType}
-            onChange={(e) => setDocType(e.target.value)}
-            className="w-full bg-primary-bg border border-border-default rounded-xl px-4 py-3 text-white appearance-none focus:outline-none focus:border-accent-primary transition-colors"
-          >
-            {docTypes.map(type => (
-              <option key={type} value={type}>{type}</option>
-            ))}
-          </select>
-          <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-text-secondary">
-            ▼
-          </div>
-        </div>
+      <div className="mb-5">
+        <label htmlFor="doc-type" className="block text-sm font-medium mb-1.5">Document type</label>
+        <select id="doc-type" value={docType} onChange={(e) => setDocType(e.target.value)} className="input">
+          {DOC_TYPES.map((type) => (
+            <option key={type.code} value={type.code}>{type.label}</option>
+          ))}
+        </select>
       </div>
 
       {!file ? (
-        <div 
-          className={`border-2 border-dashed rounded-xl p-8 text-center transition-all duration-300 ${
-            isDragging ? 'border-accent-primary bg-accent-primary/5' : 'border-slate-700 hover:border-slate-500 hover:bg-slate-800/50'
-          }`}
-          onDragOver={onDragOver}
-          onDragLeave={onDragLeave}
+        <div
+          role="button"
+          tabIndex={0}
+          className={
+            'border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-colors ' +
+            (isDragging ? 'border-accent-primary bg-accent-primary/5' : 'border-border-default hover:border-accent-primary/60 hover:bg-primary-bg')
+          }
+          onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+          onDragLeave={() => setIsDragging(false)}
           onDrop={onDrop}
           onClick={() => fileInputRef.current?.click()}
+          onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && fileInputRef.current?.click()}
         >
-          <input 
-            type="file" 
-            className="hidden" 
-            ref={fileInputRef} 
-            onChange={(e) => e.target.files && handleFile(e.target.files[0])}
-            accept=".pdf,.doc,.docx,.jpg,.png"
+          <input
+            type="file"
+            className="hidden"
+            ref={fileInputRef}
+            onChange={(e) => e.target.files && e.target.files[0] && handleFile(e.target.files[0])}
+            accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
           />
-          <div className="w-16 h-16 bg-primary-bg rounded-full flex items-center justify-center mx-auto mb-4 border border-border-default">
-            <Upload className="w-8 h-8 text-text-secondary" />
-          </div>
-          <p className="text-lg font-medium mb-1">Click to upload or drag and drop</p>
-          <p className="text-sm text-text-secondary">PDF, DOCX, JPG or PNG (max. 10MB)</p>
+          <Upload className="w-9 h-9 text-text-secondary mx-auto mb-3" />
+          <p className="font-medium mb-1">Click to choose a file or drag it here</p>
+          <p className="text-sm text-text-secondary">PDF, Word, JPG or PNG, up to 10 MB</p>
         </div>
       ) : (
-        <div className="bg-primary-bg border border-border-default rounded-xl p-5 mb-6">
-          <div className="flex items-start justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 bg-accent-primary/20 text-accent-primary rounded-lg">
-                <File className="w-6 h-6" />
+        <div className="bg-primary-bg border border-border-default rounded-lg p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2.5 bg-accent-primary/10 text-accent-primary rounded-lg">
+                <File className="w-5 h-5" />
               </div>
-              <div>
-                <p className="font-medium truncate max-w-[200px] sm:max-w-xs">{file.name}</p>
-                <p className="text-xs text-text-secondary mt-0.5">{formatSize(file.size)}</p>
+              <div className="min-w-0">
+                <p className="font-medium truncate">{file.name}</p>
+                <p className="text-xs text-text-secondary mt-0.5 flex items-center gap-1.5">
+                  {formatSize(file.size)} ·{' '}
+                  {isProcessing ? (
+                    <span className="flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Checking file…</span>
+                  ) : (
+                    <span className="flex items-center gap-1 text-status-success"><Check className="w-3 h-3" /> File is ready</span>
+                  )}
+                </p>
               </div>
             </div>
-            <button 
+            <button
               onClick={() => { setFile(null); setDocHash(''); }}
-              className="p-1 text-text-secondary hover:text-white transition-colors"
+              title="Choose another file"
+              aria-label="Choose another file"
+              className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-border-default"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
-
-          <div className="bg-primary-card rounded-lg p-3 text-sm font-mono break-all">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-text-secondary text-xs uppercase font-sans tracking-wider">SHA-256 Hash:</span>
-              {isProcessing && <span className="text-xs text-accent-primary flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-accent-primary animate-pulse" /> Computing...</span>}
-              {!isProcessing && docHash && <Check className="w-3 h-3 text-status-success" />}
-            </div>
-            <span className={docHash ? 'text-white' : 'text-slate-600'}>
-              {docHash || '0x................................................................'}
-            </span>
-          </div>
         </div>
       )}
 
-      <button 
-        onClick={handleContinue}
-        disabled={!file || !docHash || isProcessing}
-        className={`w-full py-3 rounded-lg font-medium transition-all duration-300 mt-4 flex items-center justify-center gap-2 ${
-          file && docHash && !isProcessing 
-            ? 'btn-primary' 
-            : 'bg-primary-bg text-text-secondary border border-border-default cursor-not-allowed'
-        }`}
+      {error && <p role="alert" className="mt-3 text-sm text-status-error">{error}</p>}
+
+      <p className="mt-4 text-xs text-text-secondary">
+        The document itself stays on your computer. Only a unique fingerprint of the document is recorded,
+        so it can be matched later.
+      </p>
+
+      <button
+        onClick={() => ready && onUploadSuccess({ file: file!, docHash, documentType: docType })}
+        disabled={!ready}
+        className="btn-primary w-full py-3 mt-5"
       >
-        {isProcessing ? 'Processing File...' : 'Continue'}
+        Continue
       </button>
     </div>
   );

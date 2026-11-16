@@ -1,6 +1,7 @@
 'use client';
-import { motion } from 'framer-motion';
-import { Award, Download, ExternalLink, ShieldCheck } from 'lucide-react';
+import Link from 'next/link';
+import { docTypeLabel } from '@/lib/labels';
+import { Award, Printer, Search } from 'lucide-react';
 
 interface SBTCertificateProps {
   tokenId: string;
@@ -10,93 +11,64 @@ interface SBTCertificateProps {
   documentType: string;
 }
 
-export function SBTCertificate({ tokenId, docHash, timestamp, notaryDid, documentType }: SBTCertificateProps) {
-  const formatDate = (ts: string) => {
-    return new Date(Number(ts) * 1000).toLocaleString('en-US', {
-      year: 'numeric', month: 'long', day: 'numeric',
-      hour: '2-digit', minute: '2-digit', timeZoneName: 'short'
-    });
-  };
+const caName = (did?: string) => {
+  const m = did?.match(/vnpt|viettel|misa/i);
+  return m ? m[0].toUpperCase() + '-CA' : undefined;
+};
 
-  const handleDownload = () => {
-    window.print();
-  };
+/** Certificate shown to the citizen after notarization. Always rendered as a white "paper" so it prints well. */
+export function SBTCertificate({ tokenId, docHash, timestamp, notaryDid, documentType }: SBTCertificateProps) {
+  const date = Number.isFinite(Number(timestamp))
+    ? new Date(Number(timestamp) * 1000).toLocaleString('en-US')
+    : '—';
+  const ca = caName(notaryDid);
 
   return (
-    <div className="flex flex-col items-center">
-      <motion.div 
-        initial={{ opacity: 0, y: 20, scale: 0.95 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.7, type: 'spring' }}
-        className="relative w-full max-w-lg mx-auto bg-gradient-to-br from-slate-900 to-[#0a1128] border-2 border-[#10b981]/30 rounded-2xl overflow-hidden shadow-[0_0_40px_rgba(16,185,129,0.15)] group print:shadow-none print:border-slate-300"
-      >
-        {/* Animated shine effect */}
-        <div className="absolute top-0 -inset-full h-full w-1/2 z-0 block transform -skew-x-12 bg-gradient-to-r from-transparent via-white/10 to-transparent opacity-40 group-hover:animate-[shimmer_2s_infinite]" />
-        
-        {/* Corner decorations */}
-        <div className="absolute top-0 left-0 w-16 h-16 border-t-2 border-l-2 border-[#10b981]/50 rounded-tl-xl m-2" />
-        <div className="absolute top-0 right-0 w-16 h-16 border-t-2 border-r-2 border-[#10b981]/50 rounded-tr-xl m-2" />
-        <div className="absolute bottom-0 left-0 w-16 h-16 border-b-2 border-l-2 border-[#10b981]/50 rounded-bl-xl m-2" />
-        <div className="absolute bottom-0 right-0 w-16 h-16 border-b-2 border-r-2 border-[#10b981]/50 rounded-br-xl m-2" />
+    <div className="flex flex-col items-center w-full">
+      <div className="w-full max-w-lg bg-white text-slate-900 rounded-xl border-2 border-emerald-700/60 p-2 shadow-sm print:shadow-none">
+        <div className="rounded-lg border border-emerald-700/30 px-6 py-8 text-center">
+          <div className="mx-auto w-14 h-14 rounded-full bg-emerald-700 text-white flex items-center justify-center mb-4">
+            <Award className="w-7 h-7" />
+          </div>
+          <p className="text-xs tracking-widest text-slate-500 uppercase mb-1">Certificate</p>
+          <h2 className="text-2xl font-bold text-emerald-800 mb-6">ELECTRONIC NOTARIZATION</h2>
 
-        <div className="relative z-10 p-8 pt-10 text-center">
-          <div className="mx-auto w-20 h-20 bg-gradient-to-br from-[#10b981] to-[#047857] rounded-full flex items-center justify-center mb-6 shadow-lg shadow-[#10b981]/30">
-            <Award className="w-10 h-10 text-white" />
-          </div>
-          
-          <h2 className="text-3xl font-bold tracking-widest text-[#10b981] mb-2 uppercase" style={{ fontFamily: 'serif' }}>
-            Notarized
-          </h2>
-          <div className="inline-block px-3 py-1 bg-accent-primary/20 text-accent-primary text-xs font-bold rounded-full mb-8 border border-accent-primary/30 uppercase tracking-wider">
-            Soulbound - Non-Transferable
-          </div>
+          <dl className="text-left space-y-3 text-sm">
+            <div className="flex justify-between gap-4 border-b border-slate-200 pb-2">
+              <dt className="text-slate-500">Document type</dt>
+              <dd className="font-semibold text-right">{docTypeLabel(documentType)}</dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-slate-200 pb-2">
+              <dt className="text-slate-500">Certificate number</dt>
+              <dd className="font-semibold">#{tokenId}</dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-slate-200 pb-2">
+              <dt className="text-slate-500">Notarized on</dt>
+              <dd className="font-semibold text-right">{date}</dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-slate-200 pb-2">
+              <dt className="text-slate-500">Notary</dt>
+              <dd className="font-semibold text-right">{ca ? `Signed via ${ca}` : 'Confirmed'}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 mb-1">Document fingerprint</dt>
+              <dd className="font-mono text-xs break-all bg-slate-100 rounded p-2 text-slate-700">{docHash}</dd>
+            </div>
+          </dl>
 
-          <div className="space-y-5 text-left bg-black/20 p-5 rounded-xl border border-white/5 backdrop-blur-sm print:bg-white print:border-slate-200">
-            <div>
-              <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">Document Type</p>
-              <p className="font-semibold text-lg text-white print:text-black">{documentType}</p>
-            </div>
-            
-            <div>
-              <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">Document Hash (SHA-256)</p>
-              <p className="font-mono text-sm text-slate-300 break-all bg-black/30 p-2 rounded print:text-slate-800 print:bg-slate-50">
-                {docHash}
-              </p>
-            </div>
-            
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">Token ID</p>
-                <p className="font-mono font-medium text-white print:text-black">#{tokenId}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">Timestamp</p>
-                <p className="font-medium text-white print:text-black text-sm">{formatDate(timestamp)}</p>
-              </div>
-            </div>
-
-            <div>
-              <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">Notary Officer DID</p>
-              <p className="font-mono text-xs text-accent-secondary truncate bg-accent-secondary/10 p-2 rounded print:text-black">
-                {notaryDid}
-              </p>
-            </div>
-          </div>
-          
-          <div className="mt-8 flex items-center justify-center gap-2 text-[#10b981] opacity-80">
-            <ShieldCheck className="w-5 h-5" />
-            <span className="text-sm font-medium">Secured by Ethereum Blockchain</span>
-          </div>
+          <p className="mt-6 text-xs text-slate-500">
+            This certificate cannot be altered and can be looked up publicly using the certificate number above.
+          </p>
         </div>
-      </motion.div>
+      </div>
 
-      <div className="mt-8 flex gap-4 print:hidden">
-        <button onClick={handleDownload} className="btn-secondary flex items-center gap-2">
-          <Download className="w-4 h-4" /> Download PNG
+      <div className="mt-6 flex flex-wrap justify-center gap-3 print:hidden">
+        <button onClick={() => window.print()} className="btn-secondary">
+          <Printer className="w-4 h-4" /> Print or save as PDF
         </button>
-        <button className="btn-primary flex items-center gap-2 bg-[#10b981] hover:bg-[#059669]">
-          <ExternalLink className="w-4 h-4" /> View on Explorer
-        </button>
+        <Link href={`/verify?q=${encodeURIComponent(tokenId)}`} className="btn-primary">
+          <Search className="w-4 h-4" /> Verify this certificate
+        </Link>
       </div>
     </div>
   );

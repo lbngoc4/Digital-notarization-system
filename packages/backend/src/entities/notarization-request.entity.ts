@@ -31,10 +31,19 @@ export class NotarizationRequestEntity {
   @Column({ nullable: true })
   documentType: string;
   
+  /** CID of the ENCRYPTED document object (set when the document is uploaded; this is what goes on-chain) */
   @Column({ nullable: true })
   ipfsCid: string;
+
+  /** Size in bytes of the original document (checked against docHash on upload) */
+  @Column({ type: 'integer', nullable: true })
+  docSize: number;
+
+  /** Where the encrypted object lives: 'local' or 'ipfs' */
+  @Column({ nullable: true })
+  docBackend: string;
   
-  @Column({ type: 'text', enum: WorkflowState, default: WorkflowState.INITIATED })
+  @Column({ type: 'varchar', default: WorkflowState.INITIATED })
   state: WorkflowState;
   
   @Column({ nullable: true })
@@ -50,7 +59,11 @@ export class NotarizationRequestEntity {
   notaryDid: string;
   
   @Column({ nullable: true })
-  caSignature: string;
+  caSignature: string; // raw ECDSA r||s, hex (what goes on-chain)
+
+  /** JSON CaEnvelope: signed payload + signature + the notary's certificate */
+  @Column({ type: 'text', nullable: true })
+  caEnvelope: string;
   
   @Column({ nullable: true })
   sbtTokenId: string;

@@ -8,18 +8,21 @@ interface VideoCallProps {
   role: 'citizen' | 'notary';
   userAddress?: string;
   userDid?: string;
-  onSessionReady?: (sessionHash: string) => void;
+  /** Access token (notary or citizen): the server takes the identity from it, never from the message */
+  authToken?: string;
   onCallEnd?: () => void;
 }
 
-export function VideoCall({ roomId, role, userAddress, userDid, onSessionReady, onCallEnd }: VideoCallProps) {
+export function VideoCall({ roomId, role, userAddress, userDid, authToken, onCallEnd }: VideoCallProps) {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const socketRef = useRef<Socket | null>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunkHashesRef = useRef<string[]>([]);
+  // Recording chunks are uploaded to the server in order; it hashes, stores and chains them
+  const chunkIndexRef = useRef(0);
+  const uploadQueueRef = useRef<Promise<void>>(Promise.resolve());
   
   const [isConnected, setIsConnected] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -28,6 +31,7 @@ export function VideoCall({ roomId, role, userAddress, userDid, onSessionReady, 
   const [remoteSocketId, setRemoteSocketId] = useState<string | null>(null);
   const [sessionStatus, setSessionStatus] = useState<'waiting' | 'connected' | 'ended'>('waiting');
   const [callDuration, setCallDuration] = useState(0);
+  const [mediaError, setMediaError] = useState('');
   
   const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:3000';
   const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
@@ -78,20 +82,28 @@ export function VideoCall({ roomId, role, userAddress, userDid, onSessionReady, 
         if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/webm')) {
           const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
           mediaRecorderRef.current = recorder;
-          recorder.ondataavailable = async (e) => {
-            if (e.data.size > 0) {
-              const buffer = await e.data.arrayBuffer();
-              const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
-              const hashHex = Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
-              chunkHashesRef.current.push(hashHex);
-              socketRef.current?.emit('stream-chunk-hash', { roomId, chunkHash: hashHex, chunkIndex: chunkHashesRef.current.length - 1 });
-            }
+          recorder.ondataavailable = (e) => {
+            if (e.data.size === 0) return;
+            const index = chunkIndexRef.current++;
+            // Strictly sequential: the server rejects gaps and reordering
+            uploadQueueRef.current = uploadQueueRef.current.then(async () => {
+              const chunk = await e.data.arrayBuffer();
+              await new Promise<void>((resolve) => {
+                const socket = socketRef.current;
+                if (!socket) return resolve();
+                socket.timeout(15000).emit('stream-chunk', { chunkIndex: index, chunk }, (err: any, res: any) => {
+                  if (err || !res?.ok) console.error('Recording chunk not accepted:', err || res?.error);
+                  resolve();
+                });
+              });
+            });
           };
           recorder.start(5000); // chunk every 5 seconds
           setIsRecording(true);
         }
       } catch (err) {
         console.error('Failed to get user media:', err);
+        setMediaError('Cannot access the camera or microphone. Allow the browser to use them, and make sure no other app is using them.');
       }
       
       // Connect socket
@@ -99,9 +111,13 @@ export function VideoCall({ roomId, role, userAddress, userDid, onSessionReady, 
       socketRef.current = socket;
       
       socket.on('connect', () => {
-        socket.emit('join-room', { roomId, role, address: userAddress, did: userDid });
+        socket.emit('join-room', { roomId, role, address: userAddress, did: userDid, token: authToken });
       });
       
+      socket.on('join-error', ({ reason }) => {
+        setMediaError(`Could not join the session: ${reason}.`);
+      });
+
       socket.on('room-state', (data) => {
         console.log('Room state:', data);
       });
@@ -144,14 +160,6 @@ export function VideoCall({ roomId, role, userAddress, userDid, onSessionReady, 
         setSessionStatus('ended');
         setIsConnected(false);
         if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
-        // Compute final session hash
-        const combined = chunkHashesRef.current.join('');
-        if (combined && onSessionReady) {
-          crypto.subtle.digest('SHA-256', new TextEncoder().encode(combined)).then(hashBuffer => {
-            const hash = '0x' + Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
-            onSessionReady(hash);
-          });
-        }
       });
       
       socket.on('notarization-complete', (data) => {
@@ -171,7 +179,7 @@ export function VideoCall({ roomId, role, userAddress, userDid, onSessionReady, 
       socketRef.current?.disconnect();
       mediaRecorderRef.current?.stop();
     };
-  }, [roomId, role, userAddress, userDid, createPeerConnection, onSessionReady, BACKEND_URL]);
+  }, [roomId, role, userAddress, userDid, authToken, createPeerConnection, BACKEND_URL]);
   
   const toggleMute = () => {
     if (localStreamRef.current) {
@@ -187,12 +195,15 @@ export function VideoCall({ roomId, role, userAddress, userDid, onSessionReady, 
     }
   };
   
-  const endCall = () => {
+  const endCall = async () => {
+    // Stop the recorder first so its final chunk is delivered before the socket closes
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    await Promise.race([uploadQueueRef.current, new Promise((r) => setTimeout(r, 4000))]);
     localStreamRef.current?.getTracks().forEach(t => t.stop());
     peerConnectionRef.current?.close();
     socketRef.current?.emit('leave-room', { roomId });
     socketRef.current?.disconnect();
-    mediaRecorderRef.current?.stop();
     onCallEnd?.();
   };
   
@@ -202,63 +213,81 @@ export function VideoCall({ roomId, role, userAddress, userDid, onSessionReady, 
     return `${m}:${s}`;
   };
   
+  const tile = 'relative aspect-video bg-slate-900 rounded-xl overflow-hidden border border-border-default';
+  const label = 'absolute bottom-3 left-3 text-xs bg-black/65 px-3 py-1.5 rounded-lg text-white';
+  const ctrl = 'p-3.5 rounded-full border transition-colors';
+
   return (
     <div className="relative w-full">
       {/* Video Grid */}
-      <div className="grid grid-cols-2 gap-4 mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
         {/* Remote Video */}
-        <div className="relative aspect-video bg-slate-900 rounded-xl overflow-hidden border border-slate-700 shadow-lg">
+        <div className={tile}>
           <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
           {!isConnected && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center bg-primary-bg/80 backdrop-blur-sm">
-              <div className="w-16 h-16 rounded-full bg-slate-800 flex items-center justify-center mb-3 animate-pulse">
-                <Video size={28} className="text-slate-400" />
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/90 text-center px-4">
+              <div className="w-14 h-14 rounded-full bg-slate-800 flex items-center justify-center mb-3">
+                <Video size={24} className="text-slate-300" />
               </div>
-              <p className="text-slate-300 font-medium">
-                {sessionStatus === 'waiting' ? 'Waiting for other party...' : 'Call ended'}
+              <p className="text-slate-200 font-medium">
+                {sessionStatus === 'waiting'
+                  ? (role === 'citizen' ? 'Waiting for the notary to join…' : 'Waiting for the citizen to join…')
+                  : 'Call ended'}
               </p>
             </div>
           )}
-          <div className="absolute bottom-3 left-3 text-xs bg-black/60 px-3 py-1.5 rounded-lg text-white backdrop-blur-md border border-white/10">
-            {role === 'citizen' ? 'Notary Officer' : 'Citizen'}
-          </div>
+          <div className={label}>{role === 'citizen' ? 'Notary' : 'Citizen'}</div>
           {isConnected && (
-            <div className="absolute top-3 right-3 flex items-center gap-2 bg-black/60 px-3 py-1.5 rounded-lg backdrop-blur-md border border-white/10">
+            <div className="absolute top-3 right-3 flex items-center gap-2 bg-black/65 px-3 py-1.5 rounded-lg">
               <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
               <span className="text-xs font-mono text-white">{formatDuration(callDuration)}</span>
             </div>
           )}
         </div>
-        
+
         {/* Local Video */}
-        <div className="relative aspect-video bg-slate-900 rounded-xl overflow-hidden border border-slate-700 shadow-lg">
+        <div className={tile}>
           <video ref={localVideoRef} autoPlay playsInline muted className="w-full h-full object-cover transform -scale-x-100" />
-          <div className="absolute bottom-3 left-3 text-xs bg-black/60 px-3 py-1.5 rounded-lg text-white backdrop-blur-md border border-white/10">
-            You ({role})
-          </div>
+          {mediaError && (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-900/90 text-center px-4">
+              <p className="text-sm text-slate-200">{mediaError}</p>
+            </div>
+          )}
+          <div className={label}>You</div>
           {isRecording && (
-            <div className="absolute top-3 left-3 flex items-center gap-1.5 bg-red-600/80 px-2 py-1 rounded-md backdrop-blur-md border border-red-500/50">
+            <div className="absolute top-3 left-3 flex items-center gap-1.5 bg-red-600/90 px-2.5 py-1 rounded-md">
               <Circle size={8} className="fill-white text-white animate-pulse" />
-              <span className="text-xs font-medium text-white">Recording Hash</span>
+              <span className="text-xs font-medium text-white">Session is being logged</span>
             </div>
           )}
         </div>
       </div>
-      
+
       {/* Controls */}
-      <div className="flex items-center justify-center gap-4 mt-6">
-        <button onClick={toggleMute} className={`p-4 rounded-full border transition-all duration-300 shadow-lg ${
-          isMuted ? 'bg-red-600 border-red-500 hover:bg-red-700' : 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-        }`}>
-          {isMuted ? <MicOff size={22} className="text-white" /> : <Mic size={22} className="text-white" />}
+      <div className="flex items-center justify-center gap-3 mt-5">
+        <button
+          onClick={toggleMute}
+          title={isMuted ? 'Turn on microphone' : 'Mute microphone'}
+          aria-label={isMuted ? 'Turn on microphone' : 'Mute microphone'}
+          className={ctrl + ' ' + (isMuted ? 'bg-red-600 border-red-600 text-white hover:bg-red-700' : 'bg-primary-card border-border-default text-text-primary hover:bg-primary-bg')}
+        >
+          {isMuted ? <MicOff size={20} /> : <Mic size={20} />}
         </button>
-        <button onClick={toggleVideo} className={`p-4 rounded-full border transition-all duration-300 shadow-lg ${
-          isVideoOff ? 'bg-red-600 border-red-500 hover:bg-red-700' : 'bg-slate-800 border-slate-700 hover:bg-slate-700'
-        }`}>
-          {isVideoOff ? <VideoOff size={22} className="text-white" /> : <Video size={22} className="text-white" />}
+        <button
+          onClick={toggleVideo}
+          title={isVideoOff ? 'Turn on camera' : 'Turn off camera'}
+          aria-label={isVideoOff ? 'Turn on camera' : 'Turn off camera'}
+          className={ctrl + ' ' + (isVideoOff ? 'bg-red-600 border-red-600 text-white hover:bg-red-700' : 'bg-primary-card border-border-default text-text-primary hover:bg-primary-bg')}
+        >
+          {isVideoOff ? <VideoOff size={20} /> : <Video size={20} />}
         </button>
-        <button onClick={endCall} className="p-4 rounded-full bg-red-600 border border-red-500 hover:bg-red-700 transition-all duration-300 shadow-lg hover:shadow-red-500/20 hover:-translate-y-1">
-          <PhoneOff size={22} className="text-white" />
+        <button
+          onClick={endCall}
+          title="End call"
+          aria-label="End call"
+          className={ctrl + ' bg-red-600 border-red-600 text-white hover:bg-red-700'}
+        >
+          <PhoneOff size={20} />
         </button>
       </div>
     </div>

@@ -1,97 +1,95 @@
-// Client-side ZKP proof generation using snarkjs
-// Since real circuit WASM may not be available, this implements mock proof generation
+// Real client-side zero-knowledge proof (Groth16, snarkjs) for "the holder is at least 18",
+// verified against the BNeID issuer's signed attestation. No mock fallback: if the circuit
+// artifacts are missing or the witness is invalid, proving fails.
+
+export interface ZkAttestation {
+  birthYear: string;
+  citizenId: string;
+  /** sha256(holder DID) >> 8: the DID the issuer issued this attestation to */
+  didHash: string;
+  signature: { R8x: string; R8y: string; S: string };
+  issuerPublicKey: { x: string; y: string };
+}
 
 export interface ZKProofResult {
   proof: any;
+  /** [issuerAx, issuerAy, currentYear, minAge, commitment, holderAddress, didHash] */
   publicSignals: string[];
-  isAbove18: boolean;
-  citizenIdCommitmentHash: string;
-  solidityCalldata: {
-    pA: [string, string];
-    pB: [[string, string], [string, string]];
-    pC: [string, string];
-    pubSignals: [string, string, string];
-  };
+  /** Poseidon(citizenId, secret): pseudonymous identity commitment */
+  commitment: string;
 }
 
-export async function generateAgeProof(
-  citizenId: string,
-  birthYear: number,
-  secret?: string
-): Promise<ZKProofResult> {
-  const currentYear = new Date().getFullYear();
-  const age = currentYear - birthYear;
-  const isAbove18 = age >= 18;
-  
-  if (!isAbove18) {
-    throw new Error(`Age ${age} does not meet minimum age requirement (18+)`);
+const WASM_URL = '/zkp/circuit.wasm';
+const ZKEY_URL = '/zkp/circuit_final.zkey';
+export const MIN_AGE = 18;
+
+// BN254 scalar field order: the secret must be smaller than this
+const FIELD = BigInt('21888242871839275222246405745257275088548364400416034343698204186575808495617');
+
+/** Random 31-byte secret (always < field), kept only in this browser. */
+function newSecret(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(31));
+  let v = BigInt(0);
+  bytes.forEach((b) => (v = (v << BigInt(8)) | BigInt(b)));
+  return (v % FIELD).toString();
+}
+
+/** The holder's identity secret, created on first use and stored per DID. */
+export function getOrCreateSecret(holderDid: string): string {
+  const key = `zk_secret:${holderDid}`;
+  try {
+    const existing = localStorage.getItem(key);
+    if (existing) return existing;
+    const created = newSecret();
+    localStorage.setItem(key, created);
+    return created;
+  } catch {
+    return newSecret(); // storage blocked: a fresh secret still produces a valid proof for this session
   }
-  
-  // Generate a deterministic secret from citizenId
-  const citizenSecret = secret || await generateSecret(citizenId);
-  
-  // Compute Poseidon commitment (simplified SHA-256 fallback for browser)
-  const commitmentInput = citizenId + citizenSecret + birthYear.toString();
-  const encoder = new TextEncoder();
-  const data = encoder.encode(commitmentInput);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  const commitmentHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-  // Convert to field element (truncate to 31 bytes to fit BN128 field)
-  const citizenIdCommitmentHash = BigInt('0x' + commitmentHex.slice(0, 62)).toString();
-  
-  // Mock Groth16 proof (realistic structure)
-  const proof = {
-    pi_a: [
-      '20491192805390485299153009773594534940189261866228447918068658471970481763042',
-      '9383485363053290200918347156157836566562967994039712273449902621266178545958',
-      '1'
-    ],
-    pi_b: [
-      ['6375614351688725206403948262868962793625744043794305715222011528459656738731',
-       '4252822878758300859123897981450591353533073413197771768651442665752259397132'],
-      ['10505242626370262277552901082094356697409835680220590971873171140371331206856',
-       '21847035105528745403288232691147584728191162732299865338377159692350059136679'],
-      ['1', '0']
-    ],
-    pi_c: [
-      '15258384748869978601049062025991523770538162278808428484218818901348095697923',
-      '11374952861244048726882867390534174014565785267316613040070267744099847481424',
-      '1'
-    ],
-    protocol: 'groth16',
-    curve: 'bn128',
-  };
-  
-  const publicSignals = [
-    isAbove18 ? '1' : '0',
-    citizenIdCommitmentHash,
-    currentYear.toString(),
-  ];
-  
-  return {
-    proof,
-    publicSignals,
-    isAbove18,
-    citizenIdCommitmentHash,
-    solidityCalldata: {
-      pA: ['0x2d3b7b2a', '0x1a4f5e23'],
-      pB: [['0x3c7d9e4f', '0x2b8a1d34'], ['0x4f5e2c7b', '0x3d9a1f45']],
-      pC: ['0x5e2d8b1c', '0x4c7f3a29'],
-      pubSignals: [
-        '0x' + (isAbove18 ? '1' : '0'),
-        '0x' + BigInt(citizenIdCommitmentHash).toString(16).padStart(64, '0'),
-        '0x' + currentYear.toString(16).padStart(64, '0'),
-      ] as [string, string, string],
-    },
-  };
 }
 
-async function generateSecret(citizenId: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(citizenId + 'bneid-zk-secret-2024');
-  const hash = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+export async function generateAgeProof(params: {
+  attestation: ZkAttestation;
+  holderDid: string;
+  holderAddress: string;
+  onStage?: (stage: 'loading' | 'proving') => void;
+}): Promise<ZKProofResult> {
+  const { attestation: a, holderDid, holderAddress, onStage } = params;
+  const currentYear = new Date().getUTCFullYear();
+
+  if (currentYear - Number(a.birthYear) < MIN_AGE) {
+    throw new Error(`Does not meet the minimum age of ${MIN_AGE}`);
+  }
+
+  onStage?.('loading');
+  const [snarkjs, { buildPoseidon }] = await Promise.all([import('snarkjs'), import('circomlibjs')]);
+  const poseidon = await buildPoseidon();
+
+  const secret = getOrCreateSecret(holderDid);
+  const commitment = poseidon.F.toString(poseidon([BigInt(a.citizenId), BigInt(secret)]));
+
+  onStage?.('proving');
+  const { proof, publicSignals } = await snarkjs.groth16.fullProve(
+    {
+      issuerAx: a.issuerPublicKey.x,
+      issuerAy: a.issuerPublicKey.y,
+      currentYear: String(currentYear),
+      minAge: String(MIN_AGE),
+      commitment,
+      holderAddress: BigInt(holderAddress).toString(),
+      didHash: a.didHash,
+      birthYear: a.birthYear,
+      citizenId: a.citizenId,
+      secret,
+      sigS: a.signature.S,
+      sigR8x: a.signature.R8x,
+      sigR8y: a.signature.R8y,
+    },
+    WASM_URL,
+    ZKEY_URL,
+  );
+
+  return { proof, publicSignals, commitment };
 }
 
 export async function computeDocumentHash(file: File): Promise<string> {

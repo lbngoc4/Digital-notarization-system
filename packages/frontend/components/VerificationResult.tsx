@@ -1,114 +1,135 @@
 'use client';
-import { motion } from 'framer-motion';
-import { CheckCircle2, XCircle, Clock, Hash, Fingerprint, FileText, Link as LinkIcon } from 'lucide-react';
+import { docTypeLabel } from '@/lib/labels';
+import { CheckCircle2, XCircle, AlertTriangle, ChevronDown, Copy } from 'lucide-react';
 
-interface VerificationResultProps {
-  isValid: boolean;
-  data: any | null;
+export interface VerificationData {
+  tokenId?: string;
+  docHash?: string;
+  citizenDid?: string;
+  notaryDid?: string;
+  documentType?: string;
+  timestamp?: number;
+  blockNumber?: string;
+  /** Independent re-check by the server of the notary's CA signature */
+  signature?: { valid: boolean; ca?: string; signer?: string; errors: string[] };
+  /** Sealed video session evidence */
+  video?: { seconds: number };
 }
 
-export function VerificationResult({ isValid, data }: VerificationResultProps) {
-  if (!data) return null;
+type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'notfound' } | { state: 'error' };
+
+const caName = (did?: string) => {
+  const m = did?.match(/vnpt|viettel|misa/i);
+  return m ? m[0].toUpperCase() + '-CA' : undefined;
+};
+const shortId = (v?: string) => (v && v.length > 26 ? v.slice(0, 16) + '…' + v.slice(-6) : v);
+
+export function VerificationResult({ outcome }: { outcome: Outcome }) {
+  if (outcome.state !== 'valid') {
+    const info = {
+      notfound: {
+        icon: <XCircle className="w-10 h-10 text-status-error shrink-0" />,
+        tone: 'border-status-error/40',
+        title: 'Certificate not found',
+        text: 'No notarization certificate matches what you entered. Please check the certificate number or document code.',
+      },
+      revoked: {
+        icon: <AlertTriangle className="w-10 h-10 text-status-warning shrink-0" />,
+        tone: 'border-status-warning/40',
+        title: 'Certificate revoked',
+        text: 'This certificate was issued before but is no longer valid.',
+      },
+      error: {
+        icon: <AlertTriangle className="w-10 h-10 text-status-warning shrink-0" />,
+        tone: 'border-status-warning/40',
+        title: 'Cannot check right now',
+        text: 'Cannot reach the server. Please try again in a few minutes.',
+      },
+    }[outcome.state];
+
+    return (
+      <div className={`mt-6 glass-card rounded-xl p-6 flex items-start gap-4 border ${info.tone}`} role="status">
+        {info.icon}
+        <div>
+          <h2 className="text-xl font-bold mb-1">{info.title}</h2>
+          <p className="text-text-secondary">{info.text}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const d = outcome.data;
+  const ca = caName(d.notaryDid);
+  const rows: [string, string][] = [
+    ['Document type', docTypeLabel(d.documentType)],
+    ['Certificate number', d.tokenId ? `#${d.tokenId}` : '—'],
+    ['Notarized on', d.timestamp ? new Date(d.timestamp * 1000).toLocaleString('en-US') : '—'],
+    ['Notary', ca ? `Signed via ${ca}` : d.notaryDid ? 'Confirmed' : '—'],
+    ['Requested by', shortId(d.citizenDid) || '—'],
+    ...(d.video ? ([['Video session', `${d.video.seconds}s recorded with both parties present`]] as [string, string][]) : []),
+  ];
+  const tech: [string, string | undefined][] = [
+    ['Document fingerprint (SHA-256)', d.docHash],
+    ['Citizen identifier (DID)', d.citizenDid],
+    ['Notary identifier (DID)', d.notaryDid],
+    ['Blockchain block number', d.blockNumber],
+  ];
 
   return (
-    <motion.div 
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      className={`mt-8 glass-card rounded-2xl overflow-hidden border-2 ${
-        isValid ? 'border-status-success/50 shadow-[0_0_30px_rgba(16,185,129,0.15)]' : 'border-status-error/50 shadow-[0_0_30px_rgba(239,68,68,0.15)]'
-      }`}
-    >
-      <div className={`p-6 flex items-center gap-4 ${
-        isValid ? 'bg-status-success/10' : 'bg-status-error/10'
-      }`}>
-        {isValid ? (
-          <CheckCircle2 className="w-12 h-12 text-status-success shrink-0" />
-        ) : (
-          <XCircle className="w-12 h-12 text-status-error shrink-0" />
-        )}
+    <div className="mt-6 glass-card rounded-xl overflow-hidden border border-status-success/40" role="status">
+      <div className="p-6 flex items-start gap-4 bg-status-success/10">
+        <CheckCircle2 className="w-10 h-10 text-status-success shrink-0" />
         <div>
-          <h3 className={`text-2xl font-bold ${isValid ? 'text-status-success' : 'text-status-error'}`}>
-            {isValid ? 'Valid Notarization' : 'Invalid or Revoked'}
-          </h3>
-          <p className="text-text-secondary mt-1">
-            {isValid 
-              ? 'This document was successfully notarized and is recorded on the blockchain.' 
-              : 'This record could not be found or has been explicitly revoked by the issuer.'}
-          </p>
+          <h2 className="text-xl font-bold text-status-success mb-1">Document notarized</h2>
+          <p className="text-text-secondary">The certificate is valid and has not been revoked.</p>
         </div>
       </div>
 
-      {isValid && (
-        <div className="p-6 space-y-6 bg-primary-card/50">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-4">
-              <div>
-                <p className="text-xs text-text-secondary uppercase tracking-wider mb-1 flex items-center gap-1"><FileText className="w-3 h-3" /> Document Info</p>
-                <div className="bg-primary-bg rounded-lg p-3 border border-border-default">
-                  <p className="font-medium text-white mb-1">{data.documentType || 'Legal Document'}</p>
-                  <p className="text-xs text-text-secondary break-all font-mono">Hash: {data.docHash}</p>
-                </div>
-              </div>
-              
-              <div>
-                <p className="text-xs text-text-secondary uppercase tracking-wider mb-1 flex items-center gap-1"><Fingerprint className="w-3 h-3" /> Parties Involved</p>
-                <div className="bg-primary-bg rounded-lg p-3 border border-border-default space-y-3">
-                  <div>
-                    <span className="text-xs text-text-secondary block mb-1">Citizen (ZKP Verified):</span>
-                    <span className="text-sm font-mono text-white truncate block">{data.citizenDid}</span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-text-secondary block mb-1">Notary Officer:</span>
-                    <span className="text-sm font-mono text-white truncate block">{data.notaryDid}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <p className="text-xs text-text-secondary uppercase tracking-wider mb-1 flex items-center gap-1"><Hash className="w-3 h-3" /> Token Details</p>
-                <div className="bg-primary-bg rounded-lg p-3 border border-border-default flex justify-between items-center">
-                  <div>
-                    <span className="text-xs text-text-secondary block mb-1">SBT Token ID</span>
-                    <span className="text-lg font-bold text-accent-primary">#{data.tokenId || '1024'}</span>
-                  </div>
-                  <div className="status-badge active">Active</div>
-                </div>
-              </div>
-              
-              <div>
-                <p className="text-xs text-text-secondary uppercase tracking-wider mb-1 flex items-center gap-1"><Clock className="w-3 h-3" /> Timestamp</p>
-                <div className="bg-primary-bg rounded-lg p-3 border border-border-default">
-                  <p className="text-sm text-white">{new Date(Number(data.timestamp || Date.now() / 1000) * 1000).toLocaleString()}</p>
-                  <p className="text-xs text-text-secondary mt-1">Block: {data.blockNumber || '18492014'}</p>
-                </div>
-              </div>
-
-              {data.ipfsCid && (
-                <div>
-                  <p className="text-xs text-text-secondary uppercase tracking-wider mb-1 flex items-center gap-1"><LinkIcon className="w-3 h-3" /> Storage</p>
-                  <a href={`https://ipfs.io/ipfs/${data.ipfsCid}`} target="_blank" rel="noopener noreferrer" className="block bg-primary-bg rounded-lg p-3 border border-border-default hover:border-accent-primary transition-colors group">
-                    <p className="text-sm text-white group-hover:text-accent-primary transition-colors flex items-center justify-between">
-                      View Encrypted Payload <ExternalLink className="w-4 h-4" />
-                    </p>
-                  </a>
-                </div>
-              )}
-            </div>
-          </div>
+      {d.signature && (
+        <div
+          role={d.signature.valid ? 'status' : 'alert'}
+          className={'px-6 py-3 text-sm border-t border-border-default ' + (d.signature.valid ? 'text-status-success' : 'text-status-error')}
+        >
+          {d.signature.valid
+            ? `Digital signature verified against the ${d.signature.ca ?? 'CA'} certificate chain` + (d.signature.signer ? ` (${d.signature.signer.split(',')[0].replace('CN=', '')})` : '')
+            : `Digital signature could NOT be verified: ${d.signature.errors.join('; ')}`}
         </div>
       )}
-    </motion.div>
-  );
-}
 
-function ExternalLink(props: any) {
-  return (
-    <svg {...props} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-      <polyline points="15 3 21 3 21 9"></polyline>
-      <line x1="10" y1="14" x2="21" y2="3"></line>
-    </svg>
+      <dl className="divide-y divide-border-default">
+        {rows.map(([label, value]) => (
+          <div key={label} className="px-6 py-3 flex flex-col sm:flex-row sm:justify-between gap-1">
+            <dt className="text-sm text-text-secondary">{label}</dt>
+            <dd className="text-sm font-medium sm:text-right">{value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <details className="group border-t border-border-default">
+        <summary className="px-6 py-3 cursor-pointer text-sm text-text-secondary hover:text-text-primary flex items-center justify-between list-none">
+          Technical details (for verification)
+          <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="px-6 pb-5 space-y-2">
+          {tech.map(([label, value]) =>
+            value ? (
+              <div key={label} className="bg-primary-bg rounded-lg p-3 border border-border-default flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs text-text-secondary mb-0.5">{label}</p>
+                  <p className="font-mono text-xs break-all">{value}</p>
+                </div>
+                <button
+                  onClick={() => navigator.clipboard?.writeText(value)}
+                  title="Copy"
+                  className="p-1 rounded hover:bg-border-default shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : null,
+          )}
+        </div>
+      </details>
+    </div>
   );
 }

@@ -1,143 +1,210 @@
 // SPDX-License-Identifier: GPL-3.0
-// Groth16 verifier for AgeAndIdentityProof circuit
-// Written to be compatible with Solidity 0.8.24 + evmVersion=cancun (no viaIR)
-pragma solidity ^0.8.4;
+/*
+    Copyright 2021 0KIMS association.
+
+    This file is generated with [snarkJS](https://github.com/iden3/snarkjs).
+
+    snarkJS is a free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    snarkJS is distributed in the hope that it will be useful, but WITHOUT
+    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public
+    License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
+*/
+
+pragma solidity >=0.7.0 <0.9.0;
 
 contract Groth16Verifier {
-    uint256 constant r = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
-    uint256 constant q = 21888242871839275222246405745257275088696311157297823662689037894645226208583;
+    // Scalar field size
+    uint256 constant r    = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    // Base field size
+    uint256 constant q   = 21888242871839275222246405745257275088696311157297823662689037894645226208583;
 
-    // VK values from verification_key.json
-    uint256 constant alphax  = 20491192805390485299153009773594534940189261866228447918068658471970481763042;
-    uint256 constant alphay  = 9383485363053290200918347156157836566562967994039712273449902621266178545958;
-    uint256 constant betax1  = 6375614351688725206403948262868962793625744043794305715222011528459656738731;
-    uint256 constant betax2  = 4252822878758300859123897981450591353533073413197771768651442665752259397132;
-    uint256 constant betay1  = 10505242626370262277552901082094356697409835680220590971873171140371331206856;
-    uint256 constant betay2  = 21847035105528745403288232691147584728191162732299865338377159692350059136679;
-    uint256 constant gammax1 = 10857046999023057135944570762232829481370756359578518086990519993285655852781;
-    uint256 constant gammax2 = 11559732032986387107991004021392285783925812861821192530917403151452391805634;
-    uint256 constant gammay1 = 8495653923123431417604973247489272438418190587263600148770280649306958101930;
-    uint256 constant gammay2 = 4082367875863433681332203403145435568316851327593401208105741076214120093531;
-    uint256 constant deltax1 = 15258384748869978601049062025991523770538162278808428484218818901348095697923;
-    uint256 constant deltax2 = 11374952861244048726882867390534174014565785267316613040070267744099847481424;
-    uint256 constant deltay1 = 14383023888026810467900977988093379757963065379398543379338040921282095028395;
-    uint256 constant deltay2 = 17194884823628879019773466461456494012534541025248831614007705437186990777467;
+    // Verification Key data
+    uint256 constant alphax  = 17896095576625271478855535973050849667502115787037363253576784959521797897705;
+    uint256 constant alphay  = 12341641037700696908992272182404499694442778451959873152386808871148535348924;
+    uint256 constant betax1  = 10185736943195289823270389207604286844375354360377389422931693072370571300660;
+    uint256 constant betax2  = 15488113979136655205403638777616766509106384054489555692441168691792468815508;
+    uint256 constant betay1  = 20877194952431694840712744141892379606649095916435184012986937012055739315823;
+    uint256 constant betay2  = 4462671011942646490318806172869933876031503703874136764837070659287145799942;
+    uint256 constant gammax1 = 11559732032986387107991004021392285783925812861821192530917403151452391805634;
+    uint256 constant gammax2 = 10857046999023057135944570762232829481370756359578518086990519993285655852781;
+    uint256 constant gammay1 = 4082367875863433681332203403145435568316851327593401208105741076214120093531;
+    uint256 constant gammay2 = 8495653923123431417604973247489272438418190587263600148770280649306958101930;
+    uint256 constant deltax1 = 3006459699547463970897811304197743795923372129325368518708144452874334499503;
+    uint256 constant deltax2 = 4064608217932927915703690428774874021772253009493488861889872168064321569727;
+    uint256 constant deltay1 = 13955509224463036795783061707397023836038528387224480302586489374816692297118;
+    uint256 constant deltay2 = 1776848805191707702924942888651233609068644138111819303881878754762477932769;
 
-    uint256 constant IC0x = 5981535641528891869278049613019684099999090462019765849027831659735609671264;
-    uint256 constant IC0y = 13413028695082219834218942067877521862609428041034890397680786128853956248720;
-    uint256 constant IC1x = 12537022832063616568024892476393285765977540038706254516267720869985050325879;
-    uint256 constant IC1y = 4735774882624745649697803064847965696636949620218218424131726684282673047944;
-    uint256 constant IC2x = 18498785540547789095543421481378756413720283183395827543551148989781316613897;
-    uint256 constant IC2y = 3009866748380580779726018847783028985694093018897987174266688505064316044498;
-    uint256 constant IC3x = 11432049244568041685879440434700400399785040218219143568018564855985791456490;
-    uint256 constant IC3y = 17048427090892555553745499702898487867975960818685975534093501688028148682516;
+    
+    uint256 constant IC0x = 9954634791015343821092477662231560401536356975753857921688498660925444775416;
+    uint256 constant IC0y = 12249498114316050195213586624867957236116541753627307521558530568701670918748;
+    
+    uint256 constant IC1x = 14784467547456177025095427016652246607275685139917498756579813710416424653905;
+    uint256 constant IC1y = 3993276105238787506719617523103370893324253227623506476811160100272179698630;
+    
+    uint256 constant IC2x = 4698002608734047576477204463548835727141602553067083830118076572032194817729;
+    uint256 constant IC2y = 2928507439807875707304346200927505584103728395929143455423452793772719672002;
+    
+    uint256 constant IC3x = 4712884795684100191393942977583504839280707758638293553007661273982337833362;
+    uint256 constant IC3y = 3866121930212890924047968496990329152666657641539709346782414600793420245650;
+    
+    uint256 constant IC4x = 19297985469721571466706575078556144806927122806668633424266207562509211108875;
+    uint256 constant IC4y = 14263380718123800704220469271806325523046002077166836651958602683038238733066;
+    
+    uint256 constant IC5x = 6414394176490720066251832509965506630871816906260855824528579642722301117173;
+    uint256 constant IC5y = 4271735256383762363902150535307687672770672146903165156192835369399985531937;
+    
+    uint256 constant IC6x = 4232737113211975105295946633634848589204682183131422298096777112759207867545;
+    uint256 constant IC6y = 20865394782044696026753436412873833397860328213830205283529930816401896632647;
+    
+    uint256 constant IC7x = 2843302782200725787784581942525166927928414319501225059290732181468550995509;
+    uint256 constant IC7y = 18710429836513623067126901086619111990708104700907932413174542047931271548396;
+    
+ 
+    // Memory data
+    uint16 constant pVk = 0;
+    uint16 constant pPairing = 128;
 
-    /// @notice Verify a Groth16 proof for 3 public signals
-    function verifyProof(
-        uint[2] calldata _pA,
-        uint[2][2] calldata _pB,
-        uint[2] calldata _pC,
-        uint[3] calldata _pubSignals
-    ) public view returns (bool) {
-        // Field checks
-        require(_pubSignals[0] < q, "ZKP: signal[0] overflow");
-        require(_pubSignals[1] < q, "ZKP: signal[1] overflow");
-        require(_pubSignals[2] < q, "ZKP: signal[2] overflow");
+    uint16 constant pLastMem = 896;
 
-        // Step 1: Compute vk_x = IC0 + s0*IC1 + s1*IC2 + s2*IC3
-        uint256[2] memory vk_x;
-        vk_x[0] = IC0x;
-        vk_x[1] = IC0y;
-        vk_x = _ecAdd(vk_x, _ecMul([IC1x, IC1y], _pubSignals[0]));
-        vk_x = _ecAdd(vk_x, _ecMul([IC2x, IC2y], _pubSignals[1]));
-        vk_x = _ecAdd(vk_x, _ecMul([IC3x, IC3y], _pubSignals[2]));
-
-        // Step 2: Pairing check
-        // e(-pA, pB) * e(alpha, beta) * e(vk_x, gamma) * e(pC, delta) == 1
-        uint256[24] memory input;
-        // Pair 1: (-pA, pB)
-        input[0]  = _pA[0];
-        input[1]  = q - (_pA[1] % q); // negate pA.y
-        input[2]  = _pB[0][1];
-        input[3]  = _pB[0][0];
-        input[4]  = _pB[1][1];
-        input[5]  = _pB[1][0];
-        // Pair 2: (alpha, beta)
-        input[6]  = alphax;
-        input[7]  = alphay;
-        input[8]  = betax1;
-        input[9]  = betax2;
-        input[10] = betay1;
-        input[11] = betay2;
-        // Pair 3: (vk_x, gamma)
-        input[12] = vk_x[0];
-        input[13] = vk_x[1];
-        input[14] = gammax1;
-        input[15] = gammax2;
-        input[16] = gammay1;
-        input[17] = gammay2;
-        // Pair 4: (pC, delta)
-        input[18] = _pC[0];
-        input[19] = _pC[1];
-        input[20] = deltax1;
-        input[21] = deltax2;
-        input[22] = deltay1;
-        input[23] = deltay2;
-
-        uint256[1] memory out;
-        bool success;
+    function verifyProof(uint[2] calldata _pA, uint[2][2] calldata _pB, uint[2] calldata _pC, uint[7] calldata _pubSignals) public view returns (bool) {
         assembly {
-            success := staticcall(sub(gas(), 2000), 8, input, 768, out, 32)
-        }
-        return success && out[0] == 1;
-    }
+            function checkField(v) {
+                if iszero(lt(v, r)) {
+                    mstore(0, 0)
+                    return(0, 0x20)
+                }
+            }
+            
+            // G1 function to multiply a G1 value(x,y) to value in an address
+            function g1_mulAccC(pR, x, y, s) {
+                let success
+                let mIn := mload(0x40)
+                mstore(mIn, x)
+                mstore(add(mIn, 32), y)
+                mstore(add(mIn, 64), s)
 
-    /// @dev BN128 elliptic curve point addition (precompile 0x06)
-    function _ecAdd(uint256[2] memory p1, uint256[2] memory p2) internal view returns (uint256[2] memory r2) {
-        uint256[4] memory input;
-        input[0] = p1[0];
-        input[1] = p1[1];
-        input[2] = p2[0];
-        input[3] = p2[1];
-        bool success;
-        assembly {
-            success := staticcall(sub(gas(), 2000), 6, input, 128, r2, 64)
-        }
-        require(success, "ZKP: ecAdd failed");
-    }
+                success := staticcall(sub(gas(), 2000), 7, mIn, 96, mIn, 64)
 
-    /// @dev BN128 elliptic curve scalar multiplication (precompile 0x07)
-    function _ecMul(uint256[2] memory p, uint256 s) internal view returns (uint256[2] memory r2) {
-        uint256[3] memory input;
-        input[0] = p[0];
-        input[1] = p[1];
-        input[2] = s;
-        bool success;
-        assembly {
-            success := staticcall(sub(gas(), 2000), 7, input, 96, r2, 64)
-        }
-        require(success, "ZKP: ecMul failed");
-    }
+                if iszero(success) {
+                    mstore(0, 0)
+                    return(0, 0x20)
+                }
 
-    /// @notice Verify a ZKP proof for age + identity
-    /// @param _pA Proof point A
-    /// @param _pB Proof point B
-    /// @param _pC Proof point C
-    /// @param _pubSignals [isAbove18, citizenIdCommitmentHash, currentYear]
-    function verifyAgeAndIdentityProof(
-        uint[2] calldata _pA,
-        uint[2][2] calldata _pB,
-        uint[2] calldata _pC,
-        uint[3] calldata _pubSignals
-    ) external view returns (bool) {
-        require(_pubSignals[0] == 1, "ZKPVerifier: isAbove18 must be 1");
-        require(_pubSignals[2] <= block.timestamp / 365 days + 1970, "ZKPVerifier: year out of range");
-        return verifyProof(_pA, _pB, _pC, _pubSignals);
-    }
+                mstore(add(mIn, 64), mload(pR))
+                mstore(add(mIn, 96), mload(add(pR, 32)))
 
-    /// @notice Mock verification for development (when real proofs are not available)
-    /// @dev REMOVE THIS IN PRODUCTION
-    function mockVerifyProof(uint[3] calldata _pubSignals) external pure returns (bool) {
-        return _pubSignals[0] == 1; // isAbove18 must be 1
-    }
-}
+                success := staticcall(sub(gas(), 2000), 6, mIn, 128, pR, 64)
+
+                if iszero(success) {
+                    mstore(0, 0)
+                    return(0, 0x20)
+                }
+            }
+
+            function checkPairing(pA, pB, pC, pubSignals, pMem) -> isOk {
+                let _pPairing := add(pMem, pPairing)
+                let _pVk := add(pMem, pVk)
+
+                mstore(_pVk, IC0x)
+                mstore(add(_pVk, 32), IC0y)
+
+                // Compute the linear combination vk_x
+                
+                g1_mulAccC(_pVk, IC1x, IC1y, calldataload(add(pubSignals, 0)))
+                
+                g1_mulAccC(_pVk, IC2x, IC2y, calldataload(add(pubSignals, 32)))
+                
+                g1_mulAccC(_pVk, IC3x, IC3y, calldataload(add(pubSignals, 64)))
+                
+                g1_mulAccC(_pVk, IC4x, IC4y, calldataload(add(pubSignals, 96)))
+                
+                g1_mulAccC(_pVk, IC5x, IC5y, calldataload(add(pubSignals, 128)))
+                
+                g1_mulAccC(_pVk, IC6x, IC6y, calldataload(add(pubSignals, 160)))
+                
+                g1_mulAccC(_pVk, IC7x, IC7y, calldataload(add(pubSignals, 192)))
+                
+
+                // -A
+                mstore(_pPairing, calldataload(pA))
+                mstore(add(_pPairing, 32), mod(sub(q, calldataload(add(pA, 32))), q))
+
+                // B
+                mstore(add(_pPairing, 64), calldataload(pB))
+                mstore(add(_pPairing, 96), calldataload(add(pB, 32)))
+                mstore(add(_pPairing, 128), calldataload(add(pB, 64)))
+                mstore(add(_pPairing, 160), calldataload(add(pB, 96)))
+
+                // alpha1
+                mstore(add(_pPairing, 192), alphax)
+                mstore(add(_pPairing, 224), alphay)
+
+                // beta2
+                mstore(add(_pPairing, 256), betax1)
+                mstore(add(_pPairing, 288), betax2)
+                mstore(add(_pPairing, 320), betay1)
+                mstore(add(_pPairing, 352), betay2)
+
+                // vk_x
+                mstore(add(_pPairing, 384), mload(add(pMem, pVk)))
+                mstore(add(_pPairing, 416), mload(add(pMem, add(pVk, 32))))
+
+
+                // gamma2
+                mstore(add(_pPairing, 448), gammax1)
+                mstore(add(_pPairing, 480), gammax2)
+                mstore(add(_pPairing, 512), gammay1)
+                mstore(add(_pPairing, 544), gammay2)
+
+                // C
+                mstore(add(_pPairing, 576), calldataload(pC))
+                mstore(add(_pPairing, 608), calldataload(add(pC, 32)))
+
+                // delta2
+                mstore(add(_pPairing, 640), deltax1)
+                mstore(add(_pPairing, 672), deltax2)
+                mstore(add(_pPairing, 704), deltay1)
+                mstore(add(_pPairing, 736), deltay2)
+
+
+                let success := staticcall(sub(gas(), 2000), 8, _pPairing, 768, _pPairing, 0x20)
+
+                isOk := and(success, mload(_pPairing))
+            }
+
+            let pMem := mload(0x40)
+            mstore(0x40, add(pMem, pLastMem))
+
+            // Validate that all evaluations ∈ F
+            
+            checkField(calldataload(add(_pubSignals, 0)))
+            
+            checkField(calldataload(add(_pubSignals, 32)))
+            
+            checkField(calldataload(add(_pubSignals, 64)))
+            
+            checkField(calldataload(add(_pubSignals, 96)))
+            
+            checkField(calldataload(add(_pubSignals, 128)))
+            
+            checkField(calldataload(add(_pubSignals, 160)))
+            
+            checkField(calldataload(add(_pubSignals, 192)))
+            
+
+            // Validate all evaluations
+            let isValid := checkPairing(_pA, _pB, _pC, _pubSignals, pMem)
+
+            mstore(0, isValid)
+             return(0, 0x20)
+         }
+     }
+ }

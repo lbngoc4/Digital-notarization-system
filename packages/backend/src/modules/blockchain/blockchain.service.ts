@@ -6,30 +6,31 @@ import * as path from 'path';
 
 // ABI fragments for the contracts
 const WORKFLOW_ABI = [
-  'function initiateRequest(string citizenDid, string docHash, string documentType, uint[2] pA, uint[2][2] pB, uint[2] pC, uint[3] pubSignals) external returns (uint256)',
-  'function recordVideoSession(uint256 requestId, string videoSessionHash, uint256 sessionStart, uint256 sessionEnd) external',
+  'function initiateRequest(address citizen, string citizenDid, bytes32 docHash, string documentType, uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) external returns (uint256)',
+  'function recordVideoSession(uint256 requestId, bytes32 videoSessionHash, uint256 sessionStart, uint256 sessionEnd) external',
   'function submitCASignature(uint256 requestId, bytes caSignature, string notaryDid) external',
-  'function mintNotarization(uint256 requestId, string ipfsCid, string citizenDid) external returns (uint256)',
+  'function mintNotarization(uint256 requestId, string ipfsCid) external returns (uint256)',
   'function revokeNotarization(uint256 requestId, string reason) external',
-  'function getRequest(uint256 requestId) external view returns (tuple(uint256 id, address citizenAddress, string citizenDid, string docHash, string documentType, bytes32 citizenIdCommitmentHash, uint8 state, uint256 createdAt, uint256 updatedAt, uint[2] zkpProofA, uint[2][2] zkpProofB, uint[2] zkpProofC, uint[3] zkpPublicSignals, string videoSessionHash, uint256 videoSessionStart, uint256 videoSessionEnd, bytes caSignature, address notaryAddress, string notaryDid, uint256 sbtTokenId, string ipfsCid))',
-  'function setMockZKPMode(bool enabled) external',
-  'event RequestInitiated(uint256 indexed requestId, string citizenDid, string docHash)',
+  'function activeRequestOf(bytes32 docHash) external view returns (uint256)',
+  'function getRequest(uint256 requestId) external view returns (tuple(uint256 id, address citizenAddress, string citizenDid, bytes32 docHash, string documentType, bytes32 citizenIdCommitmentHash, uint8 state, uint256 createdAt, uint256 updatedAt, bytes32 videoSessionHash, uint256 videoSessionStart, uint256 videoSessionEnd, bytes caSignature, address notaryAddress, string notaryDid, uint256 sbtTokenId, string ipfsCid))',
+  'event RequestInitiated(uint256 indexed requestId, address indexed citizen, bytes32 indexed docHash, string citizenDid)',
   'event NotarizationCompleted(uint256 indexed requestId, uint256 indexed tokenId, string citizenDid)',
 ];
 
 const SBT_ABI = [
-  'function getRecord(uint256 tokenId) external view returns (tuple(string docHash, string videoSessionHash, string ipfsCid, string notaryDid, bytes notarySignature, uint256 digitalTimestamp, uint256 blockNumber, uint8 status, string citizenDid, string documentType, string legalReference))',
+  'function getRecord(uint256 tokenId) external view returns (tuple(bytes32 docHash, bytes32 videoSessionHash, string ipfsCid, string notaryDid, bytes notarySignature, uint256 digitalTimestamp, uint256 blockNumber, uint8 status, string citizenDid, string documentType))',
+  'function LEGAL_REFERENCE() external view returns (string)',
   'function ownerOf(uint256 tokenId) external view returns (address)',
   'function locked(uint256 tokenId) external view returns (bool)',
   'function totalSupply() external view returns (uint256)',
-  'event NotarizationMinted(uint256 indexed tokenId, address indexed recipient, string docHash, uint256 timestamp)',
+  'event NotarizationMinted(uint256 indexed tokenId, address indexed recipient, bytes32 indexed docHash, uint256 timestamp)',
 ];
 
 @Injectable()
 export class BlockchainService implements OnModuleInit {
   private readonly logger = new Logger(BlockchainService.name);
   private provider: ethers.JsonRpcProvider;
-  private signer: ethers.Wallet;
+  private signer: ethers.NonceManager;
   private workflowContract: ethers.Contract | null = null;
   private sbtContract: ethers.Contract | null = null;
   private deploymentInfo: any = null;
@@ -42,13 +43,13 @@ export class BlockchainService implements OnModuleInit {
     
     try {
       this.provider = new ethers.JsonRpcProvider(rpcUrl);
-      this.signer = new ethers.Wallet(privateKey!, this.provider);
+      // NonceManager tracks nonces locally: avoids "nonce has already been used" on back-to-back txs
+      this.signer = new ethers.NonceManager(new ethers.Wallet(privateKey!, this.provider));
       
       // Try to load deployment info
-      const deploymentPath = path.join(
-        __dirname,
-        '../../../../smart-contracts/deployments/localhost.json'
-      );
+      const deploymentPath =
+        process.env.DEPLOYMENT_FILE ||
+        path.join(__dirname, '../../../../smart-contracts/deployments/localhost.json');
       
       if (fs.existsSync(deploymentPath)) {
         this.deploymentInfo = JSON.parse(fs.readFileSync(deploymentPath, 'utf-8'));
@@ -72,26 +73,18 @@ export class BlockchainService implements OnModuleInit {
   }
   
   async initiateRequest(
+    citizenAddress: string,
     citizenDid: string,
     docHash: string,
     documentType: string,
-    zkpProof: any,
+    proof: { pA: [bigint, bigint]; pB: [[bigint, bigint], [bigint, bigint]]; pC: [bigint, bigint]; pubSignals: bigint[] },
   ): Promise<{ requestId: string; txHash: string }> {
     if (!this.workflowContract) throw new Error('Blockchain not connected');
-    
-    const mockPubSignals: [bigint, bigint, bigint] = [
-      BigInt(1), // isAbove18
-      BigInt(zkpProof.publicSignals?.[1] || '12345678'),
-      BigInt(new Date().getFullYear()),
-    ];
-    
-    const mockPa: [bigint, bigint] = [BigInt(1), BigInt(2)];
-    const mockPb: [[bigint, bigint], [bigint, bigint]] = [[BigInt(3), BigInt(4)], [BigInt(5), BigInt(6)]];
-    const mockPc: [bigint, bigint] = [BigInt(7), BigInt(8)];
-    
+
+    // The relayer pays the gas; the proof is bound to citizenAddress, which becomes the SBT owner.
     const tx = await this.workflowContract.initiateRequest(
-      citizenDid, docHash, documentType,
-      mockPa, mockPb, mockPc, mockPubSignals
+      citizenAddress, citizenDid, docHash, documentType,
+      proof.pA, proof.pB, proof.pC, proof.pubSignals
     );
     const receipt = await tx.wait();
     
@@ -128,15 +121,15 @@ export class BlockchainService implements OnModuleInit {
   
   async submitCASignature(requestId: string, caSignature: string, notaryDid: string): Promise<string> {
     if (!this.workflowContract) throw new Error('Blockchain not connected');
-    const sigBytes = ethers.toUtf8Bytes(caSignature);
+    const sigBytes = ethers.getBytes(caSignature.startsWith('0x') ? caSignature : '0x' + caSignature);
     const tx = await this.workflowContract.submitCASignature(BigInt(requestId), sigBytes, notaryDid);
     const receipt = await tx.wait();
     return receipt.hash;
   }
   
-  async mintNotarization(requestId: string, ipfsCid: string, citizenDid: string): Promise<{ tokenId: string; txHash: string }> {
+  async mintNotarization(requestId: string, ipfsCid: string): Promise<{ tokenId: string; txHash: string }> {
     if (!this.workflowContract) throw new Error('Blockchain not connected');
-    const tx = await this.workflowContract.mintNotarization(BigInt(requestId), ipfsCid, citizenDid);
+    const tx = await this.workflowContract.mintNotarization(BigInt(requestId), ipfsCid);
     const receipt = await tx.wait();
     
     let tokenId = '0';
@@ -155,6 +148,19 @@ export class BlockchainService implements OnModuleInit {
     return { tokenId, txHash: receipt.hash };
   }
   
+  /** Throws if the node cannot be reached (so callers can tell "unreachable" from "no such request"). */
+  async assertReachable(): Promise<void> {
+    if (!this.workflowContract) throw new Error('Blockchain not connected');
+    await this.provider.getBlockNumber();
+  }
+
+  /** Every request ever created on the workflow contract (from RequestInitiated events). */
+  async listRequestEvents(fromBlock = 0): Promise<{ requestId: string; docHash: string }[]> {
+    if (!this.workflowContract) throw new Error('Blockchain not connected');
+    const logs = await this.workflowContract.queryFilter(this.workflowContract.filters.RequestInitiated(), fromBlock);
+    return logs.map((l: any) => ({ requestId: l.args[0].toString(), docHash: String(l.args[2]).toLowerCase() }));
+  }
+
   async getRequest(requestId: string): Promise<any> {
     if (!this.workflowContract) return null;
     try {
@@ -165,12 +171,29 @@ export class BlockchainService implements OnModuleInit {
   async getSBTRecord(tokenId: string): Promise<any> {
     if (!this.sbtContract) return null;
     try {
-      const [record, owner, locked] = await Promise.all([
+      const [record, owner, locked, legalReference] = await Promise.all([
         this.sbtContract.getRecord(BigInt(tokenId)),
         this.sbtContract.ownerOf(BigInt(tokenId)),
         this.sbtContract.locked(BigInt(tokenId)),
+        this.sbtContract.LEGAL_REFERENCE(),
       ]);
-      return { ...record, owner, locked, tokenId };
+      // Plain JSON-safe object (ethers Results contain BigInt, which JSON cannot serialize)
+      return {
+        docHash: record.docHash,
+        videoSessionHash: record.videoSessionHash,
+        ipfsCid: record.ipfsCid,
+        notaryDid: record.notaryDid,
+        notarySignature: record.notarySignature,
+        digitalTimestamp: record.digitalTimestamp.toString(),
+        blockNumber: record.blockNumber.toString(),
+        status: ['ACTIVE', 'REVOKED', 'EXPIRED'][Number(record.status)] ?? String(record.status),
+        citizenDid: record.citizenDid,
+        documentType: record.documentType,
+        legalReference,
+        owner,
+        locked,
+        tokenId,
+      };
     } catch { return null; }
   }
   

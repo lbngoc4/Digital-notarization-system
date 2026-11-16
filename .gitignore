@@ -45,6 +45,10 @@ packages/zkp-circuits/artifacts/*.r1cs
 packages/zkp-circuits/artifacts/*.zkey
 packages/zkp-circuits/artifacts/*.wtns
 packages/zkp-circuits/*_js/
+packages/zkp-circuits/artifacts/*_js/
+packages/zkp-circuits/artifacts/*.sym
+packages/zkp-circuits/artifacts/circuit.wasm
+packages/frontend/public/zkp/
 *.ptau
 *.r1cs
 *.zkey
@@ -81,3 +85,25 @@ Thumbs.db
 !.vscode/extensions.json
 *.swp
 *.swo
+
+# Stale compiled output inside backend/src (build goes to dist/)
+packages/backend/src/**/*.js
+packages/backend/src/**/*.js.map
+packages/backend/src/**/*.d.ts
+packages/backend/src/**/*.d.ts.map
+
+# Mock issuer signing key (generated on first run)
+.issuer-key.json
+
+# Simulated CA keys and video recordings (generated at runtime)
+.ca-store.json
+packages/backend/recordings/
+recordings/
+
+# Generated per deployment (contract addresses); not source
+packages/smart-contracts/deployments/*.json
+
+# Encrypted document store and its development master key (never commit)
+storage/
+packages/backend/storage/
+.dev-master-key
