@@ -8,11 +8,20 @@ const DOC_HASH = '0x' + createHash('sha256').update(DOC).digest('hex');
 class FakeRepo {
   rows: any[] = [];
   create = (o: any) => ({ ...o });
-  async findOne({ where }: any) {
-    const hit = this.rows.filter((r) => Object.entries(where).every(([k, v]) => r[k] === v));
+  private match(where: any, r: any) {
+    return Object.entries(where || {}).every(([k, v]: [string, any]) =>
+      v && typeof v === 'object' && v.type === 'like' ? String(r[k] ?? '').startsWith(String(v.value).replace(/%$/, '')) : r[k] === v);
+  }
+  async findOne({ where, order }: any) {
+    const hit = this.rows.filter((r) => this.match(where, r));
+    if (order) {
+      const [[key, dir]] = Object.entries(order) as [string, string][];
+      hit.sort((a, b) => (String(a[key]) < String(b[key]) ? -1 : 1) * (dir === 'DESC' ? -1 : 1));
+      return hit[0];
+    }
     return hit[hit.length - 1];
   }
-  async find() { return this.rows; }
+  async find(opts?: any) { return this.rows.filter((r) => this.match(opts?.where, r)); }
   async save(o: any) {
     if (!o.id) o.id = 'id-' + (this.rows.length + 1);
     if (!this.rows.includes(o)) this.rows.push(o);
@@ -190,6 +199,43 @@ describe('the workflow is strictly ordered', () => {
     t.chain.mintNotarization.mockResolvedValue({ tokenId: '5', txHash: 'tx' });
     await expect(t.svc.mintNotarization('r1')).resolves.toMatchObject({ state: S.NOTARIZED_MINTED, sbtTokenId: '5' });
     expect(t.chain.mintNotarization).toHaveBeenLastCalledWith('7', 'bafkreitest');
+  });
+
+  it('gives every certificate its own number, even when the chain reuses token ids', async () => {
+    const year = new Date().getFullYear();
+    const t = setup();
+    t.repo.rows.push(baseRow({ id: 'a', state: S.SIGNED_CA, ipfsCid: 'c1' }), baseRow({ id: 'b', state: S.SIGNED_CA, ipfsCid: 'c2', docHash: '0x' + '22'.repeat(32) }));
+    // the chain hands out token id 5 both times (as after a restart)
+    const first: any = await t.svc.mintNotarization('a');
+    const second: any = await t.svc.mintNotarization('b');
+    expect(first).toMatchObject({ sbtTokenId: '5', certificateNumber: `CC-${year}-000001` });
+    expect(second).toMatchObject({ sbtTokenId: '5', certificateNumber: `CC-${year}-000002` });
+  });
+
+  it('does not number a certificate whose mint failed', async () => {
+    const t = setup();
+    t.repo.rows.push(baseRow({ state: S.SIGNED_CA, ipfsCid: 'c1' }));
+    t.chain.mintNotarization.mockRejectedValue(new Error('reverted'));
+    await expect(t.svc.mintNotarization('r1')).rejects.toThrow(/On-chain mint failed/);
+    expect(t.repo.rows[0].certificateNumber).toBeUndefined();
+  });
+
+  it('looks a certificate up by its number, even when an older row has the same token id', async () => {
+    const t = setup({ connected: false });
+    t.repo.rows.push(
+      baseRow({ id: 'old', state: S.NOTARIZED_MINTED, sbtTokenId: '1', certificateNumber: 'CC-2026-000001', docHash: '0x' + 'aa'.repeat(32), createdAt: new Date('2026-11-17') }),
+      baseRow({ id: 'new', state: S.NOTARIZED_MINTED, sbtTokenId: '1', certificateNumber: 'CC-2026-000002', docHash: '0x' + 'bb'.repeat(32), createdAt: new Date('2026-11-18') }),
+    );
+    await expect(t.svc.verifyByTokenId('CC-2026-000001')).resolves.toMatchObject({ certificateNumber: 'CC-2026-000001', record: { docHash: '0x' + 'aa'.repeat(32) } });
+    await expect(t.svc.verifyByTokenId('cc-2026-000002')).resolves.toMatchObject({ certificateNumber: 'CC-2026-000002', record: { docHash: '0x' + 'bb'.repeat(32) } });
+    await expect(t.svc.verifyByTokenId('CC-2026-000099')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('refuses a certificate number the current chain does not hold (stale database after a chain reset)', async () => {
+    const t = setup();
+    t.repo.rows.push(baseRow({ id: 'old', state: S.NOTARIZED_MINTED, sbtTokenId: '1', certificateNumber: 'CC-2026-000001', docHash: '0x' + 'aa'.repeat(32) }));
+    (t.chain as any).getSBTRecord = jest.fn(async () => ({ docHash: '0x' + 'bb'.repeat(32), notarySignature: '0x' }));
+    await expect(t.svc.verifyByTokenId('CC-2026-000001')).rejects.toMatchObject({ status: 404 });
   });
 
   it('refuses to mint without a stored document', async () => {

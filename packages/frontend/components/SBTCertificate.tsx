@@ -5,6 +5,8 @@ import { Award, Printer, Search } from 'lucide-react';
 
 interface SBTCertificateProps {
   tokenId: string;
+  /** Public number, e.g. CC-2026-000001 (older certificates may not have one) */
+  certificateNumber?: string | null;
   docHash: string;
   timestamp: string;
   notaryDid: string;
@@ -17,7 +19,7 @@ const caName = (did?: string) => {
 };
 
 /** Certificate shown to the citizen after notarization. Always rendered as a white "paper" so it prints well. */
-export function SBTCertificate({ tokenId, docHash, timestamp, notaryDid, documentType }: SBTCertificateProps) {
+export function SBTCertificate({ tokenId, certificateNumber, docHash, timestamp, notaryDid, documentType }: SBTCertificateProps) {
   const date = Number.isFinite(Number(timestamp))
     ? new Date(Number(timestamp) * 1000).toLocaleString('en-US')
     : '—';
@@ -40,7 +42,7 @@ export function SBTCertificate({ tokenId, docHash, timestamp, notaryDid, documen
             </div>
             <div className="flex justify-between gap-4 border-b border-slate-200 pb-2">
               <dt className="text-slate-500">Certificate number</dt>
-              <dd className="font-semibold">#{tokenId}</dd>
+              <dd className="font-semibold">{certificateNumber || `#${tokenId}`}</dd>
             </div>
             <div className="flex justify-between gap-4 border-b border-slate-200 pb-2">
               <dt className="text-slate-500">Notarized on</dt>
@@ -66,7 +68,7 @@ export function SBTCertificate({ tokenId, docHash, timestamp, notaryDid, documen
         <button onClick={() => window.print()} className="btn-secondary">
           <Printer className="w-4 h-4" /> Print or save as PDF
         </button>
-        <Link href={`/verify?q=${encodeURIComponent(tokenId)}`} className="btn-primary">
+        <Link href={`/verify?q=${encodeURIComponent(certificateNumber || tokenId)}`} className="btn-primary">
           <Search className="w-4 h-4" /> Verify this certificate
         </Link>
       </div>

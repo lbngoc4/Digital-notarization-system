@@ -32,7 +32,7 @@ export default function CitizenRoom() {
   // Once finished, load the real certificate instead of showing placeholder data.
   useEffect(() => {
     if (!isCompleted || !request?.sbtTokenId || sbtData) return;
-    verifyByTokenId(request.sbtTokenId)
+    verifyByTokenId(request.certificateNumber || request.sbtTokenId)
       .then((res) => {
         const rec = res.record || {};
         const ts = /^\d+$/.test(String(rec.digitalTimestamp))
@@ -40,6 +40,7 @@ export default function CitizenRoom() {
           : String(Math.floor(new Date(rec.digitalTimestamp).getTime() / 1000));
         setSbtData({
           tokenId: String(res.tokenId ?? request.sbtTokenId),
+          certificateNumber: res.certificateNumber ?? request.certificateNumber,
           docHash: rec.docHash,
           timestamp: ts,
           notaryDid: rec.notaryDid,

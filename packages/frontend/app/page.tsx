@@ -108,7 +108,7 @@ export default function Home() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="e.g. 4 or 0x3a4b…"
+              placeholder="e.g. CC-2026-000001 or 0x3a4b…"
               className="input flex-1"
               aria-label="Certificate number or document code"
             />

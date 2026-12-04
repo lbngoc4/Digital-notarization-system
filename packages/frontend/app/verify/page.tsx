@@ -34,6 +34,7 @@ export default function VerifyPortal() {
         state: 'valid',
         data: {
           tokenId: res.tokenId,
+          certificateNumber: res.certificateNumber,
           docHash: rec.docHash,
           citizenDid: rec.citizenDid,
           notaryDid: rec.notaryDid,
@@ -87,7 +88,7 @@ export default function VerifyPortal() {
             type="text"
             value={searchValue}
             onChange={(e) => setSearchValue(e.target.value)}
-            placeholder="e.g. 4 or 0x3a4b…"
+            placeholder="e.g. CC-2026-000001 or 0x3a4b…"
             className="input flex-1"
           />
           <button type="submit" disabled={isVerifying || !searchValue.trim()} className="btn-primary">

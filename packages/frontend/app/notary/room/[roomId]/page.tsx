@@ -192,9 +192,9 @@ export default function NotaryRoom() {
               {activeStep > 3 && (
                 <div className="bg-status-success/10 border border-status-success/30 rounded-lg p-3">
                   <p className="text-status-success font-medium text-sm flex items-center gap-1.5 mb-1">
-                    <CheckCircle2 className="w-4 h-4" /> Certificate No. #{request?.sbtTokenId} issued
+                    <CheckCircle2 className="w-4 h-4" /> Certificate No. {request?.certificateNumber || `#${request?.sbtTokenId}`} issued
                   </p>
-                  <Link href={`/verify?q=${encodeURIComponent(request?.sbtTokenId || '')}`} className="text-xs text-accent-primary hover:underline">
+                  <Link href={`/verify?q=${encodeURIComponent(request?.certificateNumber || request?.sbtTokenId || '')}`} className="text-xs text-accent-primary hover:underline">
                     Open the certificate lookup page
                   </Link>
                 </div>

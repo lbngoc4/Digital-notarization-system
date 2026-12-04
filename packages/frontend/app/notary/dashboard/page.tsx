@@ -320,13 +320,14 @@ export default function NotaryDashboard() {
           ['Video session fingerprint', raw?.videoSessionHash],
           ['Notary identifier (DID)', raw?.notaryDid],
           ['CA digital signature', raw?.caSignature],
-          ['Certificate token ID', raw?.sbtTokenId],
+          ['Certificate number', raw?.certificateNumber],
+          ['Certificate token ID (on-chain)', raw?.sbtTokenId],
         ];
         const summary = [
           { icon: User, label: 'Citizen', value: shortId(selected.citizenDid) },
           { icon: Calendar, label: 'Request date', value: fmtDate(raw?.createdAt) },
           { icon: PenTool, label: 'Notary', value: raw?.notaryDid ? (ca ? 'Signed via ' + ca : 'Accepted') : 'Not accepted yet' },
-          { icon: Award, label: 'Certificate', value: raw?.sbtTokenId ? 'No. #' + raw.sbtTokenId : 'Not issued yet' },
+          { icon: Award, label: 'Certificate', value: raw?.sbtTokenId ? 'No. ' + (raw.certificateNumber || '#' + raw.sbtTokenId) : 'Not issued yet' },
         ];
         const statusColor = revoked ? 'text-status-error' : done === 4 ? 'text-status-success' : 'text-status-warning';
         return (
@@ -409,8 +410,8 @@ export default function NotaryDashboard() {
                   </Link>
                 )}
                 {raw?.sbtTokenId && (
-                  <Link href="/verify" className="btn-primary flex-1 py-2.5 text-sm flex justify-center items-center gap-2">
-                    <ShieldCheck className="w-4 h-4" /> Verify certificate #{raw.sbtTokenId}
+                  <Link href={`/verify?q=${encodeURIComponent(raw.certificateNumber || raw.sbtTokenId)}`} className="btn-primary flex-1 py-2.5 text-sm flex justify-center items-center gap-2">
+                    <ShieldCheck className="w-4 h-4" /> Verify certificate {raw.certificateNumber || `#${raw.sbtTokenId}`}
                   </Link>
                 )}
                 <button onClick={() => setSelected(null)} className="btn-secondary flex-1 py-2.5 text-sm">Close</button>

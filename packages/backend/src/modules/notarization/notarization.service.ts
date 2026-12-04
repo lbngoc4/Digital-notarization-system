@@ -10,7 +10,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Like, Repository } from 'typeorm';
 import { NotarizationRequestEntity, WorkflowState } from '../../entities/notarization-request.entity';
 import { BlockchainService } from '../blockchain/blockchain.service';
 import { SessionService } from '../session/session.service';
@@ -33,6 +33,9 @@ const view = (r: NotarizationRequestEntity) => {
   const { zkpProofJson, publicSignals, ...rest } = r as any;
   return rest as Omit<NotarizationRequestEntity, (typeof HIDDEN_FIELDS)[number]>;
 };
+
+/** Public certificate number: CC-<year>-<6-digit sequence>, e.g. CC-2026-000001 */
+export const CERTIFICATE_NUMBER_RE = /^CC-\d{4}-\d{6}$/i;
 
 @Injectable()
 export class NotarizationService {
@@ -298,7 +301,36 @@ export class NotarizationService {
     }
     request.state = WorkflowState.NOTARIZED_MINTED;
 
-    return view(await this.requestRepo.save(request));
+    return view(await this.saveWithCertificateNumber(request));
+  }
+
+  /** The next free number of the year. The unique index is the real guard; this only picks a candidate. */
+  private async nextCertificateNumber(): Promise<string> {
+    const year = new Date().getFullYear();
+    const prefix = `CC-${year}-`;
+    const last = await this.requestRepo.findOne({
+      where: { certificateNumber: Like(`${prefix}%`) },
+      order: { certificateNumber: 'DESC' },
+    });
+    const seq = last?.certificateNumber ? parseInt(last.certificateNumber.slice(prefix.length), 10) + 1 : 1;
+    return `${prefix}${String(seq).padStart(6, '0')}`;
+  }
+
+  /** Save a freshly minted request together with its certificate number; on a number collision, take the next one. */
+  private async saveWithCertificateNumber(request: NotarizationRequestEntity) {
+    if (request.certificateNumber) return this.requestRepo.save(request);
+    for (let attempt = 0; ; attempt++) {
+      request.certificateNumber = await this.nextCertificateNumber();
+      try {
+        return await this.requestRepo.save(request);
+      } catch (err: any) {
+        const collision = /UNIQUE|unique|duplicate/i.test(err?.message || '');
+        if (!collision || attempt >= 5) {
+          request.certificateNumber = null;
+          throw err;
+        }
+      }
+    }
   }
 
   /**
@@ -357,27 +389,47 @@ export class NotarizationService {
     return (await this.requestRepo.find({ order: { createdAt: 'DESC' } })).map(view);
   }
 
-  async verifyByTokenId(tokenId: string) {
-    // Try on-chain first
+  /** Accepts a certificate number (CC-2026-000001) or, for older links, a bare on-chain token ID. */
+  async verifyByTokenId(input: string) {
+    const isCertificateNumber = CERTIFICATE_NUMBER_RE.test(input);
+    let byNumber: NotarizationRequestEntity | null = null;
+    let tokenId = input;
+    if (isCertificateNumber) {
+      byNumber = await this.requestRepo.findOne({ where: { certificateNumber: input.toUpperCase() } });
+      if (!byNumber || !byNumber.sbtTokenId) throw new NotFoundException(`No notarization found for certificate ${input}`);
+      tokenId = byNumber.sbtTokenId;
+    }
+
+    // Token IDs restart at 1 on a new chain, so several rows can carry the same one: newest first, and the row
+    // that really owns the on-chain record is the one whose document hash matches it.
+    const candidates = byNumber
+      ? [byNumber]
+      : await this.requestRepo.find({ where: { sbtTokenId: tokenId }, order: { createdAt: 'DESC' } });
+
     if (this.blockchainService.isConnected) {
       try {
         const record = await this.blockchainService.getSBTRecord(tokenId);
         if (record) {
-          const req = await this.requestRepo.findOne({ where: { sbtTokenId: tokenId } });
+          const req = candidates.find((r) => r.docHash.toLowerCase() === String(record.docHash).toLowerCase());
+          if (isCertificateNumber && !req) {
+            throw new NotFoundException(`Certificate ${input} is not recorded on the current blockchain`);
+          }
           const evidence = req ? await this.evidenceOf(req, record.notarySignature) : {};
-          return { source: 'blockchain', tokenId, record, valid: true, ...evidence };
+          return { source: 'blockchain', tokenId, certificateNumber: req?.certificateNumber ?? null, record, valid: true, ...evidence };
         }
       } catch (err: any) {
+        if (err instanceof NotFoundException) throw err;
         this.logger.warn(`On-chain lookup failed: ${err.message}`);
       }
     }
     // Fallback to DB
-    const req = await this.requestRepo.findOne({ where: { sbtTokenId: tokenId } });
-    if (!req) throw new NotFoundException(`No notarization found for token ID ${tokenId}`);
+    const req = candidates[0];
+    if (!req) throw new NotFoundException(`No notarization found for ${isCertificateNumber ? 'certificate' : 'token ID'} ${input}`);
     return {
       ...(await this.evidenceOf(req)),
       source: 'database',
       tokenId,
+      certificateNumber: req.certificateNumber ?? null,
       valid: req.state === WorkflowState.NOTARIZED_MINTED,
       record: {
         docHash: req.docHash,
@@ -402,6 +454,7 @@ export class NotarizationService {
       ...(await this.evidenceOf(req)),
       source: 'database',
       tokenId: req.sbtTokenId,
+      certificateNumber: req.certificateNumber ?? null,
       valid: req.state === WorkflowState.NOTARIZED_MINTED,
       record: {
         docHash: req.docHash,

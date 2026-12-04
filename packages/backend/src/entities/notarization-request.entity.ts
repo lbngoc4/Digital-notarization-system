@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, Index } from 'typeorm';
 
 export enum WorkflowState {
   INITIATED = 'INITIATED',
@@ -67,6 +67,14 @@ export class NotarizationRequestEntity {
   
   @Column({ nullable: true })
   sbtTokenId: string;
+
+  /**
+   * Public certificate number, CC-<year>-<6-digit sequence> (e.g. CC-2026-000001). Issued by this service when the
+   * certificate is minted and unique across the database, unlike sbtTokenId, which restarts at 1 on a new chain.
+   */
+  @Index('UQ_notarization_certificate_number', { unique: true })
+  @Column({ type: 'varchar', nullable: true })
+  certificateNumber: string;
   
   @Column({ type: 'text', nullable: true })
   zkpProofJson: string; // stored as JSON string

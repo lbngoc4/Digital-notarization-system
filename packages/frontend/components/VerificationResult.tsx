@@ -4,6 +4,7 @@ import { CheckCircle2, XCircle, AlertTriangle, ChevronDown, Copy } from 'lucide-
 
 export interface VerificationData {
   tokenId?: string;
+  certificateNumber?: string | null;
   docHash?: string;
   citizenDid?: string;
   notaryDid?: string;
@@ -62,7 +63,7 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
   const ca = caName(d.notaryDid);
   const rows: [string, string][] = [
     ['Document type', docTypeLabel(d.documentType)],
-    ['Certificate number', d.tokenId ? `#${d.tokenId}` : '—'],
+    ['Certificate number', d.certificateNumber || (d.tokenId ? `#${d.tokenId}` : '—')],
     ['Notarized on', d.timestamp ? new Date(d.timestamp * 1000).toLocaleString('en-US') : '—'],
     ['Notary', ca ? `Signed via ${ca}` : d.notaryDid ? 'Confirmed' : '—'],
     ['Requested by', shortId(d.citizenDid) || '—'],
