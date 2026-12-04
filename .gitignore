@@ -104,6 +104,6 @@ recordings/
 packages/smart-contracts/deployments/*.json
 
 # Encrypted document store and its development master key (never commit)
-storage/
+/storage/
 packages/backend/storage/
 .dev-master-key
