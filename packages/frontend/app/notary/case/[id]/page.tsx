@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useRequireNotary } from '@/lib/useRequireNotary';
-import { CaseView, downloadCaseDocument, getCase, getStoredNotary, mintCase, sealCaseVideo, signCaseAsNotary } from '@/lib/api';
+import { CaseView, downloadCaseDocument, downloadSigningPhoto, getCase, getStoredNotary, mintCase, rejectCase, sealCaseVideo, signCaseAsNotary } from '@/lib/api';
 import { VideoCall } from '@/components/VideoCall';
 import { apiMessage, caseStateLabel, roleLabel, shortAddr } from '@/lib/caseLabels';
 import { AlertTriangle, CheckCircle2, Clock, Download, Loader2 } from 'lucide-react';
@@ -16,6 +16,9 @@ export default function NotaryCase() {
   const [room, setRoom] = useState<string | null>(null); // the party whose room is open
   const [busy, setBusy] = useState<'' | 'seal' | 'sign' | 'mint'>('');
   const [error, setError] = useState('');
+  const [photo, setPhoto] = useState<{ position: number; url: string } | null>(null);
+  const [reason, setReason] = useState('');
+  const [refusing, setRefusing] = useState(false);
   const alive = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -43,6 +46,28 @@ export default function NotaryCase() {
       setError(apiMessage(e, 'This action could not be completed. Please try again.'));
     } finally {
       setBusy('');
+    }
+  };
+
+  const showPhoto = async (position: number) => {
+    setError('');
+    try {
+      const blob = await downloadSigningPhoto(id, position);
+      if (photo) URL.revokeObjectURL(photo.url);
+      setPhoto({ position, url: URL.createObjectURL(blob) });
+    } catch (e) {
+      setError(apiMessage(e, 'The photo could not be loaded.'));
+    }
+  };
+
+  const refuse = async () => {
+    setError('');
+    try {
+      await rejectCase(id, reason.trim());
+      setRefusing(false);
+      await refresh();
+    } catch (e) {
+      setError(apiMessage(e, 'The refusal could not be recorded.'));
     }
   };
 
@@ -90,6 +115,9 @@ export default function NotaryCase() {
                 <span className={p.signed ? 'text-status-success flex items-center gap-1' : 'text-text-secondary flex items-center gap-1'}>
                   {p.signed ? <><CheckCircle2 className="w-4 h-4" /> signed</> : p.status === 'JOINED' ? 'joined' : <><Clock className="w-4 h-4" /> not joined</>}
                 </span>
+                {p.hasPhoto && (
+                  <button onClick={() => showPhoto(p.position)} className="btn-secondary text-xs px-3 py-1.5">Signing photo</button>
+                )}
                 {view.state === 'INITIATED' && p.status === 'JOINED' && (
                   <button onClick={() => setRoom(room === p.videoRoomId ? null : p.videoRoomId)} className="btn-secondary text-xs px-3 py-1.5">
                     {room === p.videoRoomId ? 'Leave this room' : 'Open video room'}
@@ -100,6 +128,17 @@ export default function NotaryCase() {
           ))}
         </ul>
       </div>
+
+      {photo && (
+        <div className="glass-card rounded-xl p-5 flex flex-wrap items-start gap-4">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={photo.url} alt="Signer at the moment of signing" className="max-h-64 rounded" />
+          <div className="text-sm">
+            <p className="font-medium">{roleLabel(view, view?.parties.find((p) => p.position === photo.position)?.role || '')} at the moment of signing</p>
+            <button onClick={() => { URL.revokeObjectURL(photo.url); setPhoto(null); }} className="underline text-text-secondary mt-2">Close</button>
+          </div>
+        </div>
+      )}
 
       {openRoom && (
         <div className="glass-card rounded-xl overflow-hidden">
@@ -116,9 +155,34 @@ export default function NotaryCase() {
         </div>
       )}
 
+      {view?.rejected && (
+        <div role="alert" className="flex gap-2 p-3 rounded-lg border border-status-error/40 bg-status-error/10 text-status-error text-sm">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" /><span>You refused this case: {view.rejectReason}</span>
+        </div>
+      )}
+
+      {view && !view.rejected && view.state !== 'NOTARIZED_MINTED' && view.state !== 'REVOKED' && (
+        <div className="glass-card rounded-xl p-5 space-y-3">
+          <h2 className="font-bold">Refuse to notarize</h2>
+          {!refusing ? (
+            <button onClick={() => setRefusing(true)} className="btn-secondary text-sm">Refuse this case…</button>
+          ) : (
+            <>
+              <p className="text-sm text-text-secondary">Give the reason in writing (illegal content, lack of capacity, signs of pressure…). The parties will see it, and the case stops here.</p>
+              <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={1000} className="input w-full" placeholder="Reason (at least 10 characters)" />
+              <div className="flex gap-3">
+                <button disabled={reason.trim().length < 10} onClick={refuse} className="btn-primary">Refuse and record the reason</button>
+                <button onClick={() => setRefusing(false)} className="btn-secondary">Cancel</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="glass-card rounded-xl p-5 space-y-3">
         <h2 className="font-bold">Your steps</h2>
-        {view?.state === 'INITIATED' && (
+        {view?.rejected && <p className="text-sm text-text-secondary">This case was refused; there are no more steps.</p>}
+        {!view?.rejected && view?.state === 'INITIATED' && (
           <>
             <p className="text-sm text-text-secondary">Meet every party in their own room, then seal all the sessions at once. Sealing needs every party to have joined and each session to be long enough.</p>
             <button disabled={!allJoined || busy !== ''} onClick={() => run('seal', () => sealCaseVideo(id))} className="btn-primary">
@@ -126,17 +190,17 @@ export default function NotaryCase() {
             </button>
           </>
         )}
-        {view?.state === 'VIDEO_VERIFIED' && (
+        {!view?.rejected && view?.state === 'VIDEO_VERIFIED' && (
           <>
             <p className="text-sm text-text-secondary">
               {needsSigs ? 'The parties are signing the document. You can seal once every party has signed.' : 'You can seal the case.'}{!view.ipfsCid ? ' The document has not been uploaded yet.' : ''}
             </p>
             <button disabled={(needsSigs && !allSigned) || !view.ipfsCid || busy !== ''} onClick={() => run('sign', () => signCaseAsNotary(id))} className="btn-primary">
-              {busy === 'sign' ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Sign as notary
+              {busy === 'sign' ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Sign as notary (with the office seal and a time-stamp)
             </button>
           </>
         )}
-        {view?.state === 'SIGNED_CA' && (
+        {!view?.rejected && view?.state === 'SIGNED_CA' && (
           <button disabled={busy !== ''} onClick={() => run('mint', () => mintCase(id))} className="btn-primary">
             {busy === 'mint' ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Issue the certificate
           </button>

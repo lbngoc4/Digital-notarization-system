@@ -50,7 +50,13 @@ export default function VerifyPortal() {
             : undefined,
           video: res.videoSession ? { seconds: res.videoSession.overlapSeconds } : undefined,
           caseInfo: res.case
-            ? { profileId: res.case.profileId, expiresAt: res.case.expiresAt, parties: res.case.parties || [] }
+            ? {
+                profileId: res.case.profileId,
+                expiresAt: res.case.expiresAt,
+                parties: res.case.parties || [],
+                officeSealValid: !!res.caValidation?.orgSeal?.valid,
+                timeStamp: res.caValidation?.timestamp?.valid ? res.caValidation.timestamp.genTime : null,
+              }
             : undefined,
         },
       });

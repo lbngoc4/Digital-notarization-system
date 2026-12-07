@@ -4,7 +4,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { NotaryGuard } from '../auth/notary.guard';
 import { ParticipantGuard } from '../auth/participant.guard';
 import { CaseService } from './case.service';
-import { CreateCaseDto, JoinCaseDto, PartySignatureDto } from './dto/case.dto';
+import { CreateCaseDto, JoinCaseDto, PartySignatureDto, RejectCaseDto } from './dto/case.dto';
 
 const actorOf = (req: any) => ({ notary: req.notary, citizen: req.citizen });
 
@@ -85,6 +85,14 @@ export class CaseController {
     return this.cases.mintNotarization(id, req.notary);
   }
 
+  /** Refuse to notarize, with the reason (Điều 42(2) Luật CC) */
+  @Post(':id/reject')
+  @UseGuards(NotaryGuard)
+  @HttpCode(HttpStatus.OK)
+  reject(@Param('id') id: string, @Body() body: RejectCaseDto, @Req() req: any) {
+    return this.cases.reject(id, body.reason, req.notary);
+  }
+
   // ---- party steps --------------------------------------------------------------------------
 
   /** The exact message the calling party signs with their wallet, and whether it is their turn */
@@ -123,6 +131,24 @@ export class CaseController {
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
     });
+    res.send(bytes);
+  }
+
+  /** The photo of the party at the moment of signing (JPEG or PNG, up to 3 MB) */
+  @Post(':id/evidence')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @UseGuards(ParticipantGuard)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 4 * 1024 * 1024, files: 1 } }))
+  @HttpCode(HttpStatus.CREATED)
+  addPhoto(@Param('id') id: string, @UploadedFile() file: any, @Req() req: any) {
+    return this.cases.addSigningPhoto(id, file, actorOf(req));
+  }
+
+  @Get(':id/evidence/:position')
+  @UseGuards(ParticipantGuard)
+  async photo(@Param('id') id: string, @Param('position') position: string, @Req() req: any, @Res() res: any) {
+    const { bytes, mime } = await this.cases.readSigningPhoto(id, Number(position), actorOf(req));
+    res.set({ 'Content-Type': mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Disposition': 'inline' });
     res.send(bytes);
   }
 

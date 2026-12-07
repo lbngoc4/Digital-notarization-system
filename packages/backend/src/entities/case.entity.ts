@@ -61,6 +61,21 @@ export class CaseEntity {
   @Column({ type: 'text', nullable: true })
   caEnvelope: string;
 
+  /** The notary office's seal over the same facts (second signature, Điều 64 Luật CC); the notary's signature commits to it */
+  @Column({ type: 'text', nullable: true })
+  orgSeal: string;
+
+  /** Simulated RFC 3161 token over the notary's signature */
+  @Column({ type: 'text', nullable: true })
+  timestampToken: string;
+
+  /** The notary refused the case (Điều 42(2) Luật CC): kept with the reason, never minted */
+  @Column({ type: 'datetime', nullable: true })
+  rejectedAt: Date | null;
+
+  @Column({ type: 'text', nullable: true })
+  rejectReason: string;
+
   @Column({ nullable: true })
   sbtTokenId: string;
 
@@ -165,6 +180,40 @@ export class CaseSignatureEntity {
   signedAt: Date;
 }
 
+/** Photo of a party at the moment of signing (Điều 46 NĐ104: mandatory). Stored encrypted; only its hash is shown around. */
+@Entity('case_evidence')
+@Index('UQ_case_evidence_party_kind', ['caseId', 'position', 'kind'], { unique: true })
+export class CaseEvidenceEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Index('IDX_case_evidence_caseId')
+  @Column()
+  caseId: string;
+
+  @Column({ type: 'integer' })
+  position: number;
+
+  @Column({ default: 'SIGNING_PHOTO' })
+  kind: string;
+
+  @Column()
+  mime: string;
+
+  @Column({ type: 'integer' })
+  size: number;
+
+  /** sha256 of the image bytes */
+  @Column()
+  sha256: string;
+
+  @Column()
+  storageRef: string;
+
+  @CreateDateColumn()
+  capturedAt: Date;
+}
+
 /** Append-only log of what happened to a case */
 @Entity('case_events')
 export class CaseEventEntity {
@@ -189,4 +238,4 @@ export class CaseEventEntity {
   at: Date;
 }
 
-export const CASE_ENTITIES = [CaseEntity, CasePartyEntity, CaseSignatureEntity, CaseEventEntity];
+export const CASE_ENTITIES = [CaseEntity, CasePartyEntity, CaseSignatureEntity, CaseEventEntity, CaseEvidenceEntity];

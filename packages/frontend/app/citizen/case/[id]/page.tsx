@@ -6,6 +6,7 @@ import { useWallet } from '@/contexts/WalletContext';
 import { useVC } from '@/contexts/VCContext';
 import { VideoCall } from '@/components/VideoCall';
 import { ProgressList } from '@/components/ProgressList';
+import { QrCode } from '@/components/QrCode';
 import {
   CaseView,
   downloadCaseDocument,
@@ -14,9 +15,10 @@ import {
   getCaseByRoom,
   getCaseSigning,
   submitCaseSignature,
+  uploadSigningPhoto,
 } from '@/lib/api';
 import { apiMessage, caseStateLabel, roleLabel, shortAddr } from '@/lib/caseLabels';
-import { AlertTriangle, CheckCircle2, Clock, Copy, Download, FileSignature, Loader2 } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Clock, Copy, Download, FileSignature, Loader2 } from 'lucide-react';
 
 const STEPS = [
   { title: 'Everyone has joined', desc: 'Each party takes their seat with their own wallet and age proof.' },
@@ -46,6 +48,7 @@ export default function CasePage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const alive = useRef(true);
 
   useEffect(() => setAccess(getCaseAccess(id)), [id]);
@@ -81,6 +84,20 @@ export default function CasePage() {
       URL.revokeObjectURL(url);
     } catch (e) {
       setError(apiMessage(e, 'The document could not be downloaded.'));
+    }
+  };
+
+  const sendPhoto = async (file?: File) => {
+    if (!file) return;
+    setPhotoBusy(true);
+    setError('');
+    try {
+      await uploadSigningPhoto(id, file);
+      await refresh();
+    } catch (e) {
+      setError(apiMessage(e, 'The photo could not be saved. Please use a JPEG or PNG image under 3 MB.'));
+    } finally {
+      setPhotoBusy(false);
     }
   };
 
@@ -125,6 +142,11 @@ export default function CasePage() {
             {me && <span className="text-sm text-text-secondary">You are: <strong>{roleLabel(view, me.role)}</strong></span>}
           </div>
           <p className="text-sm text-text-secondary">{view ? caseStateLabel(view.state) : 'Loading…'}</p>
+          {view?.rejected && (
+            <div role="alert" className="mt-3 flex gap-2 p-3 rounded-lg border border-status-error/40 bg-status-error/10 text-status-error text-sm">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" /><span>The notary refused this case: {view.rejectReason}</span>
+            </div>
+          )}
           {view?.expiresAt && <p className="text-xs text-text-secondary mt-1">Valid until {new Date(view.expiresAt).toLocaleDateString()}</p>}
         </div>
 
@@ -182,11 +204,18 @@ export default function CasePage() {
               </div>
             ) : (
               <>
+                <div className="mb-4 p-3 rounded-lg border border-border-default text-sm">
+                  <p className="mb-2 flex items-center gap-2"><Camera className="w-4 h-4" /> A photo of you signing is required. {signing.photoTaken ? <span className="text-status-success">Photo saved.</span> : null}</p>
+                  <label className="btn-secondary text-sm inline-flex cursor-pointer">
+                    {photoBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null} {signing.photoTaken ? 'Take it again' : 'Take or choose a photo'}
+                    <input type="file" accept="image/jpeg,image/png" capture="user" className="hidden" onChange={(e) => sendPhoto(e.target.files?.[0])} />
+                  </label>
+                </div>
                 <p className="text-sm text-text-secondary mb-3">
                   By signing you confirm that you have read the document with fingerprint <span className="font-mono">{view.docHash.slice(0, 12)}…</span>.
                   Your wallet signs this fingerprint; nothing else.
                 </p>
-                <button onClick={sign} disabled={busy} className="btn-primary w-full py-3">
+                <button onClick={sign} disabled={busy || !signing.photoTaken} className="btn-primary w-full py-3">
                   {busy ? <><Loader2 className="w-4 h-4 animate-spin" /> Signing…</> : 'Sign with my wallet'}
                 </button>
               </>
@@ -216,7 +245,10 @@ export default function CasePage() {
           <div className="glass-card rounded-xl p-6 border-status-success/40">
             <h2 className="font-bold text-status-success mb-1">Certificate issued</h2>
             <p className="text-sm text-text-secondary mb-4">Number {view?.certificateNumber}. Anyone can verify it with this number.</p>
-            <button onClick={() => router.push(`/verify?q=${encodeURIComponent(view!.certificateNumber!)}`)} className="btn-primary">Verify the certificate</button>
+            <div className="flex flex-wrap items-center gap-5">
+              <QrCode value={`${window.location.origin}/verify?q=${encodeURIComponent(view!.certificateNumber!)}`} size={120} />
+              <button onClick={() => router.push(`/verify?q=${encodeURIComponent(view!.certificateNumber!)}`)} className="btn-primary">Verify the certificate</button>
+            </div>
           </div>
         )}
       </div>

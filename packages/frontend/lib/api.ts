@@ -209,6 +209,7 @@ export interface CaseParty {
   videoRoomId: string;
   signed: boolean;
   signedAt?: string | null;
+  hasPhoto?: boolean;
 }
 export interface CaseView {
   id: string;
@@ -221,6 +222,11 @@ export interface CaseView {
   certificateNumber?: string | null;
   sbtTokenId?: string | null;
   signedCount: number;
+  /** The notary refused the case: no more steps, reason shown to the parties */
+  rejected?: boolean;
+  rejectReason?: string | null;
+  /** The office seal and the time-stamp have been made */
+  sealed?: boolean;
   parties: CaseParty[];
   profile?: { id: string; name: string; signing: 'SEQUENTIAL' | 'PARALLEL'; partySignatures: boolean; roles: { name: string; label: string; min: number; max: number }[] };
   room?: { position: number; role: string };
@@ -305,13 +311,24 @@ export async function downloadCaseDocument(caseId: string): Promise<Blob> {
 }
 export async function getCaseSigning(caseId: string) {
   return (await backendApi.get(`/api/cases/${caseId}/signing`, caseAuth(caseId))).data as {
-    position: number; role: string; open: boolean; alreadySigned: boolean; yourTurn: boolean;
+    position: number; role: string; open: boolean; alreadySigned: boolean; yourTurn: boolean; photoTaken: boolean;
     typedData: { domain: any; types: Record<string, any[]>; message: Record<string, any> };
   };
 }
 export async function submitCaseSignature(caseId: string, signature: string): Promise<CaseView> {
   return (await backendApi.post(`/api/cases/${caseId}/signatures`, { signature }, caseAuth(caseId))).data;
 }
+/** The photo of the party at the moment of signing (JPEG or PNG), taken with the party's own token. */
+export async function uploadSigningPhoto(caseId: string, file: Blob) {
+  const formData = new FormData();
+  formData.append('file', file, 'signer.jpg');
+  return (await backendApi.post(`/api/cases/${caseId}/evidence`, formData, caseAuth(caseId))).data;
+}
+/** As the notary (any party) or as the party (own photo). */
+export async function downloadSigningPhoto(caseId: string, position: number): Promise<Blob> {
+  return (await backendApi.get(`/api/cases/${caseId}/evidence/${position}`, { ...caseAuth(caseId), responseType: 'blob' })).data;
+}
+export const rejectCase = async (caseId: string, reason: string) => (await backendApi.post(`/api/cases/${caseId}/reject`, { reason })).data as CaseView;
 export const sealCaseVideo = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/video-session`, {})).data;
 export const signCaseAsNotary = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/sign`, {})).data;
 export const mintCase = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/mint`, {})).data;

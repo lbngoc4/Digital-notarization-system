@@ -92,3 +92,10 @@ export class PartySignatureDto {
   @Matches(/^0x[0-9a-fA-F]{130}$/, { message: 'signature must be a 65-byte hex signature' })
   signature: string;
 }
+
+export class RejectCaseDto {
+  @IsString()
+  @MinLength(10)
+  @MaxLength(1000)
+  reason: string;
+}

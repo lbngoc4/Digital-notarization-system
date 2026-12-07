@@ -44,6 +44,7 @@ function setup() {
   const parties = new FakeRepo<any>();
   const signatures = new FakeRepo<any>();
   const events = new FakeRepo<any>();
+  const evidenceRepo = new FakeRepo<any>();
   const chain: any = {
     isConnected: true,
     initiateCase: jest.fn(async () => ({ requestId: '7', txHash: 'tx' })),
@@ -63,6 +64,11 @@ function setup() {
     caOfNotary: jest.fn(async () => 'VNPT-CA'),
     signAsNotary: jest.fn(async (_id: string, payload: any) => ({ signature: 'ab'.repeat(64), payload })),
     validateEnvelope: jest.fn(async () => ({ valid: true, errors: [] })),
+    orgDidOf: (id: string) => `did:org:${id}`,
+    signAsOrg: jest.fn(async (_id: string, payload: any) => ({ signature: 'cd'.repeat(64), payload, certChain: [] })),
+    validateOrgSeal: jest.fn(async () => ({ valid: true, errors: [] })),
+    timestamp: jest.fn(async (digest: string) => ({ payload: { digest, genTime: new Date().toISOString() }, signature: 'ef'.repeat(64), certChain: [] })),
+    validateTimestamp: jest.fn(async () => ({ valid: true, errors: [], genTime: 'now' })),
   };
   const identity: any = { verifyVC: jest.fn(async () => ({ valid: true, errors: [] })) };
   const zkp: any = { verifyAgeProof: jest.fn(async () => ({ valid: true })), toSolidity: jest.fn(async () => ({ pA: [], pB: [], pC: [], pubSignals: [] })) };
@@ -74,8 +80,8 @@ function setup() {
     get: jest.fn(async (_c: string, ctx: string) => stored.get(ctx)),
   };
   const profiles: any = { list: () => [], ensureRegistered: jest.fn(async () => undefined) };
-  const svc = new CaseService(cases as any, parties as any, signatures as any, events as any, chain, sessions, pki, identity, zkp, citizenAuth, auth, storage, profiles);
-  return { svc, cases, parties, signatures, events, chain, sessions, pki, identity, zkp, citizenAuth, profiles, storage };
+  const svc = new CaseService(cases as any, parties as any, signatures as any, events as any, chain, sessions, pki, identity, zkp, citizenAuth, auth, storage, profiles, evidenceRepo as any);
+  return { svc, cases, parties, signatures, events, evidenceRepo, chain, sessions, pki, identity, zkp, citizenAuth, profiles, storage };
 }
 
 let n = 0;
@@ -107,7 +113,9 @@ async function toSigning(ctx: ReturnType<typeof setup>) {
   await ctx.svc.storeDocument(opened.id, { buffer: DOC }, asParty(opened, alice, room));
   return { id: opened.id, room, a: asParty(opened, alice, room), b: asParty(opened, bob, room) };
 }
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('fake image data')]);
 const sign = async (w: HDNodeWallet, ctx: ReturnType<typeof setup>, id: string, actor: any) => {
+  await ctx.svc.addSigningPhoto(id, { buffer: PNG }, actor).catch(() => undefined); // every party is photographed before signing
   const info = await ctx.svc.signingInfo(id, actor);
   const { domain, types, message } = info.typedData;
   return w.signTypedData(domain, types, message);
@@ -458,5 +466,157 @@ describe('reading a case', () => {
     await expect(ctx.svc.getByRoom('missing', a)).rejects.toThrow(/No case/);
     await expect(ctx.svc.getByRoom(ctx.parties.rows[1].videoRoomId, a)).rejects.toThrow(/another party/);
     await expect(ctx.svc.getCase(opened.id, undefined)).rejects.toThrow(/access/);
+  });
+});
+
+describe('the photo of each signer (Điều 46 NĐ104)', () => {
+  it('a party cannot sign without their photo, and signs once it is taken', async () => {
+    const ctx = setup();
+    const { id, a } = await toSigning(ctx);
+    const info = await ctx.svc.signingInfo(id, a);
+    const { domain, types, message } = info.typedData;
+    const sig = await (alice as any).signTypedData(domain, types, message);
+    await expect(ctx.svc.submitPartySignature(id, sig, a)).rejects.toThrow(/photo of yourself/);
+    expect(ctx.chain.submitPartySignature).not.toHaveBeenCalled();
+    expect((await ctx.svc.signingInfo(id, a) as any).photoTaken).toBe(false);
+
+    await ctx.svc.addSigningPhoto(id, { buffer: PNG }, a);
+    expect((await ctx.svc.signingInfo(id, a) as any).photoTaken).toBe(true);
+    await ctx.svc.submitPartySignature(id, sig, a);
+  });
+
+  it('accepts only real JPEG or PNG images of a sane size, whatever the client says', async () => {
+    const ctx = setup();
+    const { id, a } = await toSigning(ctx);
+    await expect(ctx.svc.addSigningPhoto(id, { buffer: Buffer.from('<html>not an image</html>') }, a)).rejects.toThrow(/JPEG or PNG/);
+    await expect(ctx.svc.addSigningPhoto(id, { buffer: Buffer.alloc(0) }, a)).rejects.toThrow(/No photo/);
+    await expect(ctx.svc.addSigningPhoto(id, { buffer: Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024)]) }, a)).rejects.toThrow(/too large/);
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('jfif')]);
+    await ctx.svc.addSigningPhoto(id, { buffer: jpeg }, a);
+    expect(ctx.evidenceRepo.rows[0].mime).toBe('image/jpeg');
+  });
+
+  it('can be retaken until the party signs, then it is frozen', async () => {
+    const ctx = setup();
+    const { id, a } = await toSigning(ctx);
+    await ctx.svc.addSigningPhoto(id, { buffer: PNG }, a);
+    await ctx.svc.addSigningPhoto(id, { buffer: Buffer.concat([PNG, Buffer.from('2')]) }, a);
+    expect(ctx.evidenceRepo.rows).toHaveLength(1);
+    await ctx.svc.submitPartySignature(id, await sign(alice as any, ctx, id, a), a);
+    await expect(ctx.svc.addSigningPhoto(id, { buffer: PNG }, a)).rejects.toThrow(/signed already/);
+  });
+
+  it('the notary sees every photo, a party only their own, a stranger none; the stored photo is the one that was sent', async () => {
+    const ctx = setup();
+    const { id, a, b } = await toSigning(ctx);
+    await ctx.svc.addSigningPhoto(id, { buffer: PNG }, a);
+    const seen = await ctx.svc.readSigningPhoto(id, 0, { notary });
+    expect(seen.mime).toBe('image/png');
+    expect(seen.bytes.equals(PNG)).toBe(true);
+    await expect(ctx.svc.readSigningPhoto(id, 0, b)).rejects.toThrow(/only see your own/);
+    await expect(ctx.svc.readSigningPhoto(id, 1, b)).rejects.toThrow(/No photo/);
+    await expect(ctx.svc.readSigningPhoto(id, 0, {})).rejects.toThrow(/do not have access/);
+    expect(((await ctx.svc.getCase(id, { notary })) as any).parties.map((p: any) => p.hasPhoto)).toEqual([true, false]);
+  });
+});
+
+describe('refusing a case', () => {
+  it('needs a real reason, stops every later step, and shows the reason to the parties', async () => {
+    const ctx = setup();
+    const { id, a } = await toSigning(ctx);
+    await expect(ctx.svc.reject(id, 'no', notary)).rejects.toThrow(/at least 10/);
+    const res: any = await ctx.svc.reject(id, 'The principal seemed to be under pressure.', notary);
+    expect(res.rejected).toBe(true);
+    expect((await ctx.svc.getCase(id, a) as any).rejectReason).toMatch(/under pressure/);
+    await expect(ctx.svc.reject(id, 'Another reason, as long as needed', notary)).rejects.toThrow(/been refused already/);
+    await expect(ctx.svc.addSigningPhoto(id, { buffer: PNG }, a)).rejects.toThrow(/refused this case/);
+    await expect(ctx.svc.submitPartySignature(id, '0x' + '11'.repeat(65), a)).rejects.toThrow(/refused this case/);
+    await expect(ctx.svc.submitSignature(id, notary)).rejects.toThrow(/refused this case/);
+    await expect(ctx.svc.mintNotarization(id, notary)).rejects.toThrow(/refused this case/);
+    expect(ctx.chain.mintNotarization).not.toHaveBeenCalled();
+  });
+
+  it('is possible before the video check too, but not once the certificate has been issued', async () => {
+    const ctx = setup();
+    const opened = await ctx.svc.createCase(createDto() as any);
+    await ctx.svc.reject(opened.id, 'The document is not a power of attorney.', notary);
+    await expect(ctx.svc.joinCase(opened.id, { ...evidence({ citizenDid: 'did:key:zBob', vc: { credentialSubject: { id: 'did:key:zBob' } } }), citizenAddress: bob.address } as any)).rejects.toThrow(/refused this case/);
+
+    const other = setup();
+    const { id } = await toSigning(other);
+    other.cases.rows[0].state = S.NOTARIZED_MINTED;
+    await expect(other.svc.reject(id, 'Changed my mind about this one.', notary)).rejects.toThrow(/only be revoked/);
+  });
+});
+
+describe('both signatures, a time-stamp and delivery', () => {
+  const sealed = async () => {
+    const ctx = setup();
+    const { id, a, b } = await toSigning(ctx);
+    await ctx.svc.submitPartySignature(id, await sign(alice as any, ctx, id, a), a);
+    await ctx.svc.submitPartySignature(id, await sign(bob as any, ctx, id, b), b);
+    const res: any = await ctx.svc.submitSignature(id, notary);
+    return { ctx, id, res };
+  };
+
+  it('the office seals first, the notary signature commits to that seal, and a trusted time covers the notary signature', async () => {
+    const { ctx, res } = await sealed();
+    const org = ctx.pki.signAsOrg.mock.calls[0][1];
+    expect(org).toMatchObject({ orgDid: 'did:org:notary-1', docHash: DOC_HASH, partiesRoot: res.partiesRoot, profileHash: res.profileHash });
+    const notaryPayload = ctx.pki.signAsNotary.mock.calls[0][1];
+    expect(notaryPayload.orgSealHash).toBe('0x' + createHash('sha256').update(Buffer.from('cd'.repeat(64), 'hex')).digest('hex'));
+    expect(ctx.pki.timestamp).toHaveBeenCalledWith('0x' + createHash('sha256').update(Buffer.from('ab'.repeat(64), 'hex')).digest('hex'));
+    expect(res.sealed).toBe(true);
+  });
+
+  it('nothing is sent to the chain when the office seal or the time-stamp does not validate', async () => {
+    for (const bad of ['validateOrgSeal', 'validateTimestamp'] as const) {
+      const ctx = setup();
+      const { id, a, b } = await toSigning(ctx);
+      await ctx.svc.submitPartySignature(id, await sign(alice as any, ctx, id, a), a);
+      await ctx.svc.submitPartySignature(id, await sign(bob as any, ctx, id, b), b);
+      ctx.pki[bad].mockResolvedValueOnce({ valid: false, errors: ['bad'] });
+      await expect(ctx.svc.submitSignature(id, notary)).rejects.toThrow(bad === 'validateOrgSeal' ? /Invalid office seal/ : /Invalid time-stamp/);
+      expect(ctx.chain.submitCASignature).not.toHaveBeenCalled();
+    }
+  });
+
+  it('the mint needs both signatures and the time-stamp', async () => {
+    const { ctx, id } = await sealed();
+    ctx.cases.rows[0].orgSeal = null;
+    await expect(ctx.svc.mintNotarization(id, notary)).rejects.toThrow(/both the notary signature and the office seal/);
+    expect(ctx.chain.mintNotarization).not.toHaveBeenCalled();
+  });
+
+  it('after the mint every party gets the electronic certificate (simulated delivery, one record each)', async () => {
+    const { ctx, id } = await sealed();
+    ctx.chain.getCaseInfo.mockResolvedValueOnce({ partiesRoot: ctx.cases.rows[0].partiesRoot });
+    const minted: any = await ctx.svc.mintNotarization(id, notary);
+    const deliveries = ctx.events.rows.filter((e) => e.type === 'CERTIFICATE_DELIVERED').map((e) => JSON.parse(e.payload));
+    expect(deliveries.map((d) => d.to).sort()).toEqual([alice.address.toLowerCase(), bob.address.toLowerCase()].sort());
+    expect(deliveries[0]).toMatchObject({ certificateNumber: minted.certificateNumber, simulated: true });
+    expect(deliveries[0].verifyUrl).toContain(`/verify?q=${minted.certificateNumber}`);
+  });
+
+  it('public verification fails a certificate that has only the notary signature', async () => {
+    const { ctx, id } = await sealed();
+    ctx.chain.getCaseInfo.mockResolvedValueOnce({ partiesRoot: ctx.cases.rows[0].partiesRoot });
+    const minted: any = await ctx.svc.mintNotarization(id, notary);
+    ctx.chain.isConnected = false;
+    const ok: any = await ctx.svc.verify(minted.certificateNumber);
+    expect(ok.caValidation.valid).toBe(true);
+    expect(ok.caValidation.orgSeal.valid).toBe(true);
+    expect(ok.caValidation.timestamp.valid).toBe(true);
+
+    ctx.cases.rows[0].orgSeal = null;
+    const only: any = await ctx.svc.verify(minted.certificateNumber);
+    expect(only.caValidation.valid).toBe(false);
+    expect(only.caValidation.errors.join()).toMatch(/notary signature alone does not make a valid certificate/);
+
+    ctx.cases.rows[0].orgSeal = JSON.stringify({ signature: 'cd'.repeat(64) });
+    ctx.cases.rows[0].timestampToken = null;
+    const noTime: any = await ctx.svc.verify(minted.certificateNumber);
+    expect(noTime.caValidation.valid).toBe(false);
+    expect(noTime.caValidation.errors.join()).toMatch(/time-stamp is missing/);
   });
 });

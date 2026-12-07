@@ -114,3 +114,61 @@ describe('PKIService (real ECDSA + X.509, simulated CAs)', () => {
     expect((await again.validateEnvelope(env, { ...expected, requestId: 'req-persist' })).valid).toBe(true);
   });
 });
+
+describe('organization seal and time-stamp (simulated, real cryptography)', () => {
+  let pki: PKIService;
+  const orgPayload = (over: any = {}) => ({
+    v: 1 as const,
+    requestId: 'req-1',
+    docHash: '0x' + 'ab'.repeat(32),
+    profileHash: '0x' + '01'.repeat(32),
+    partiesRoot: '0x' + '02'.repeat(32),
+    orgDid: 'did:org:notary-1',
+    caProvider: 'VNPT-CA',
+    signedAt: new Date().toISOString(),
+    ...over,
+  });
+  const orgExpected = { requestId: 'req-1', docHash: '0x' + 'ab'.repeat(32), profileHash: '0x' + '01'.repeat(32), partiesRoot: '0x' + '02'.repeat(32) };
+
+  beforeAll(async () => {
+    process.env.CA_STORE_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pki-org-')), 'ca-store.json');
+    pki = new PKIService();
+    await pki.init();
+  });
+
+  it('accepts a genuine office seal and rejects one for other content or with a forged signature', async () => {
+    const env = await pki.signAsOrg('notary-1', orgPayload());
+    expect((await pki.validateOrgSeal(env, orgExpected)).valid).toBe(true);
+    expect((await pki.validateOrgSeal(env, { ...orgExpected, partiesRoot: '0x' + '09'.repeat(32) })).errors).toContain('Organization seal is for a different partiesRoot');
+    expect((await pki.validateOrgSeal({ ...env, signature: 'ab'.repeat(64) }, orgExpected)).errors).toContain('Organization seal does not match the signed content');
+  });
+
+  it('rejects a seal whose certificate is not the office named in it', async () => {
+    const env = await pki.signAsOrg('notary-1', orgPayload({ orgDid: 'did:org:someone-else' }));
+    const r = await pki.validateOrgSeal(env, orgExpected);
+    expect(r.valid).toBe(false);
+    expect(r.errors.join()).toMatch(/does not belong to the identity/);
+  });
+
+  it('time-stamps a digest and rejects another digest, a tampered time, and a token older than the signature', async () => {
+    const digest = '0x' + 'aa'.repeat(32);
+    const t = await pki.timestamp(digest);
+    expect((await pki.validateTimestamp(t, { digest, notBefore: new Date(Date.now() - 60_000).toISOString() })).valid).toBe(true);
+    expect((await pki.validateTimestamp(t, { digest: '0x' + 'bb'.repeat(32), notBefore: new Date(0).toISOString() })).errors).toContain('Time-stamp is for a different signature');
+    const forged = { ...t, payload: { ...t.payload, genTime: new Date(Date.now() - 86_400_000).toISOString() } };
+    expect((await pki.validateTimestamp(forged, { digest, notBefore: new Date(0).toISOString() })).errors).toContain('Time-stamp token does not match its content');
+    expect((await pki.validateTimestamp(t, { digest, notBefore: new Date(Date.now() + 3_600_000).toISOString() })).errors).toContain('Time-stamp is earlier than the signature it stamps');
+  });
+
+  it('an old store without office or TSA certificates is upgraded on start', async () => {
+    const f = process.env.CA_STORE_PATH!;
+    const store = JSON.parse(fs.readFileSync(f, 'utf8'));
+    delete store.orgs;
+    delete store.tsa;
+    fs.writeFileSync(f, JSON.stringify(store));
+    const again = new PKIService();
+    await again.init();
+    const env = await again.signAsOrg('notary-1', orgPayload());
+    expect((await again.validateOrgSeal(env, orgExpected)).valid).toBe(true);
+  });
+});

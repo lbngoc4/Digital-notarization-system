@@ -236,3 +236,29 @@ Mỗi giai đoạn **kết thúc ở trạng thái chạy được và có test*
 - **Giao diện mới chỉ được kiểm tra bằng typecheck và `next build`**, chưa thao tác thử trên trình duyệt (cuộc gọi video và ví thật). Luồng tương ứng ở backend được kiểm bằng E2E.
 - Đối soát (`reconcile`) mới chỉ bảo đảm yêu cầu của ca không bị báo "mồ côi"; chưa so sánh trạng thái từng ca với chain.
 - GĐ 0 đã làm: bỏ `MARRIAGE_CERTIFICATE` khỏi danh sách chọn; backend từ chối `WILL`, `DI_CHUC`, `MARRIAGE_CERTIFICATE` ở kênh trực tuyến (400, trước khi tiêu nonce). Nhãn hiển thị cũ trong `labels.ts` giữ lại để đọc được bản ghi cũ.
+
+---
+
+## 10. Kết quả GĐ 2 (chữ ký công chứng đầy đủ)
+
+**Đã làm (chỉ cho luồng `cases`; luồng một người cũ giữ nguyên):**
+
+| Mục | Cách làm |
+|---|---|
+| Chữ ký thứ hai của tổ chức (S9) | Mỗi văn phòng công chứng có chứng thư riêng do CA cấp, khóa giữ tách khỏi công chứng viên. Trước hết **tổ chức đóng dấu** trên (requestId, docHash, profileHash, partiesRoot); sau đó **chữ ký công chứng viên cam kết vào dấu đó** (`orgSealHash` nằm trong payload được ký). Vì chữ ký công chứng viên đã nằm on-chain nên không thể thay dấu tổ chức mà không bị phát hiện. |
+| Dấu thời gian | TSA giả lập kiểu RFC 3161: chứng thư riêng (EKU timeStamping), ký (digest = sha256 chữ ký công chứng viên, thời điểm, số seri). Kiểm: chuỗi chứng thư, chữ ký, digest khớp, không sớm hơn chữ ký được đóng dấu, không ở tương lai. |
+| Hiệu lực cần cả hai chữ ký | `/verify` đánh dấu **không hợp lệ** nếu thiếu dấu tổ chức, thiếu dấu thời gian, hoặc chữ ký công chứng viên không cam kết đúng dấu đó. Mint bị chặn nếu thiếu một trong hai. |
+| Ảnh người ký (Điều 46 NĐ104) | Bảng `case_evidence`. Mỗi bên phải gửi ảnh JPEG/PNG (≤ 3 MB, **nhận dạng bằng byte đầu**, không tin Content-Type) trước khi ký; chụp lại được đến khi ký; lưu mã hóa. Công chứng viên xem ảnh mọi bên, bên chỉ xem ảnh của mình. |
+| Từ chối có lý do (Điều 42(2)) | `POST /cases/:id/reject` (cần lý do ≥ 10 ký tự); ca dừng, bên thấy lý do; mọi bước sau trả 409; không từ chối được ca đã cấp. |
+| Gửi bản điện tử | **Giả lập**: sau mint ghi sự kiện `CERTIFICATE_DELIVERED` cho từng bên (số chứng nhận + liên kết xác minh). Không có email thật vì hệ thống không giữ email của người dân. |
+| QR | Trang xác minh và trang hồ sơ hiện mã QR trỏ tới `/verify?q=<số>`. Thêm phụ thuộc `qrcode` cho frontend. |
+
+**Kiểm thử:** backend jest 182 (thêm 15: PKI 4, case.service 11 mới); E2E POA có thêm 12 kiểm tra (ảnh, dấu tổ chức, dấu thời gian, giao nhận, từ chối); frontend `tsc` và `next build` qua. Contract **không đổi** (hardhat vẫn 53 test).
+
+**Lệch so với kế hoạch / hạn chế:**
+- **Dấu tổ chức và dấu thời gian chưa neo thẳng trên chain** (hợp đồng đã sát giới hạn 24 576 byte). Chúng được ràng buộc gián tiếp: chữ ký công chứng viên on-chain chứa `orgSealHash`, nhưng **dấu thời gian không nằm trong chữ ký đó**. Muốn neo riêng cần thêm một trường hash vào hợp đồng.
+- **Từ chối không có hàm hủy on-chain**: yêu cầu vẫn mở trên chain (khóa `docHash` còn hiệu lực); chỉ đóng ở backend. Hợp đồng chưa có `cancel`.
+- **Mỗi công chứng viên là một "tổ chức"** (`did:org:<id>`), chưa có khái niệm văn phòng nhiều công chứng viên.
+- **Ca đã mint trước GĐ 2** không có dấu tổ chức nên sẽ báo không hợp lệ ở bước xác minh (chỉ ảnh hưởng dữ liệu dev).
+- Ảnh khoảnh khắc ký là **ảnh tải lên/chụp bằng input**, chưa có kiểm tra "sống" (liveness) hay chụp trong cuộc gọi.
+- Chưa thử giao diện mới trên trình duyệt (chụp ảnh, QR).

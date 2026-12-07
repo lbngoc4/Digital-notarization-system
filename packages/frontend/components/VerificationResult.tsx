@@ -1,5 +1,6 @@
 'use client';
 import { docTypeLabel } from '@/lib/labels';
+import { QrCode } from './QrCode';
 import { CheckCircle2, XCircle, AlertTriangle, ChevronDown, Copy } from 'lucide-react';
 
 export interface VerificationData {
@@ -16,7 +17,7 @@ export interface VerificationData {
   /** Sealed video session evidence */
   video?: { seconds: number };
   /** Multi-party case: the rules it ran under, its end of validity, and each role with whether it signed (no names) */
-  caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[] };
+  caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[]; officeSealValid?: boolean; timeStamp?: string | null };
 }
 
 type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
@@ -78,6 +79,8 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
     ...(d.caseInfo
       ? ([
           ['Parties', d.caseInfo.parties.map((p) => `${p.role.replace(/_/g, ' ').toLowerCase()}: ${p.signed ? 'signed' : 'not signed'}`).join(' · ')],
+          ['Office seal', d.caseInfo.officeSealValid ? 'Notary office seal verified' : 'Not verified'],
+          ['Time-stamp', d.caseInfo.timeStamp ? `${new Date(d.caseInfo.timeStamp).toLocaleString('en-US')} (simulated time-stamp authority)` : 'None'],
           ['Valid until', d.caseInfo.expiresAt ? new Date(d.caseInfo.expiresAt).toLocaleDateString('en-US') : 'No end date'],
         ] as [string, string][])
       : []),
@@ -119,6 +122,13 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
           </div>
         ))}
       </dl>
+
+      {d.certificateNumber && typeof window !== 'undefined' && (
+        <div className="px-6 py-4 border-t border-border-default flex items-center gap-4">
+          <QrCode value={`${window.location.origin}/verify?q=${encodeURIComponent(d.certificateNumber)}`} size={110} />
+          <p className="text-xs text-text-secondary">Scan to open this verification page. Anyone holding a printed copy can check it this way.</p>
+        </div>
+      )}
 
       <details className="group border-t border-border-default">
         <summary className="px-6 py-3 cursor-pointer text-sm text-text-secondary hover:text-text-primary flex items-center justify-between list-none">

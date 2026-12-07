@@ -185,6 +185,17 @@ async function main() {
 
   const sA = await signing(aliceAuth), sB = await signing(bobAuth);
   check('the principal signs first; it is not yet the agent\'s turn', sA.yourTurn === true && sB.yourTurn === false && sA.open === true);
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('a photo of the signer')]);
+  const photoForm = (bytes: Buffer) => { const f = new FormData(); f.append('file', new Blob([new Uint8Array(bytes)]), 'me.png'); return f; };
+  const sendPhoto = (auth: any, bytes: Buffer) => status(axios.post(`${API}/api/cases/${c.id}/evidence`, photoForm(bytes), auth));
+  const noPhoto = await submit(aliceAuth, await sigFor(alice, aliceAuth));
+  check('signing without the photo of the signer is refused (400)', noPhoto.status === 400 && /photo/.test(msg(noPhoto)), msg(noPhoto));
+  check('a file that is not an image is refused as the photo (400)', (await sendPhoto(aliceAuth, Buffer.from('<script>alert(1)</script>'))).status === 400);
+  check('the principal sends her photo (201)', (await sendPhoto(aliceAuth, PNG)).status === 201);
+  check('the agent sends his photo (201)', (await sendPhoto(bobAuth, PNG)).status === 201);
+  const seenByNotary = await axios.get(`${API}/api/cases/${c.id}/evidence/0`, { ...nAuth, responseType: 'arraybuffer' });
+  check('the notary can look at the photo, exactly as sent', Buffer.from(seenByNotary.data).equals(PNG) && /image\/png/.test(seenByNotary.headers['content-type']));
+  check("the agent cannot see the principal's photo (403)", (await status(axios.get(`${API}/api/cases/${c.id}/evidence/0`, bobAuth))).status === 403);
   check('the agent cannot sign before the principal (400)', (await submit(bobAuth, await sigFor(bob, bobAuth))).status === 400);
   const notaryEarly = await status(axios.post(`${API}/api/cases/${c.id}/sign`, {}, nAuth));
   check('the notary cannot seal while parties have not signed (400)', notaryEarly.status === 400 && /Not all parties/.test(msg(notaryEarly)), msg(notaryEarly));
@@ -208,6 +219,7 @@ async function main() {
   const dbParties = signed.parties; // notary view carries the commitments
   const expectedRoot = partiesRoot(dbParties.map((p: any) => ({ address: p.address, role: p.role, commitment: p.commitment })));
   check("the notary's signature covers the document, the rules and the parties root", signed.state === 'SIGNED_CA' && env.payload.profileHash === poa.hash && env.payload.partiesRoot === expectedRoot && env.payload.docHash === DOC);
+  check('the office seal and a time-stamp were made together with the notary signature', signed.sealed === true && !!signed.orgSeal && !!signed.timestampToken && env.payload.orgSealHash === '0x' + createHash('sha256').update(Buffer.from(JSON.parse(signed.orgSeal).signature, 'hex')).digest('hex'));
   const minted = (await axios.post(`${API}/api/cases/${c.id}/mint`, {}, nAuth)).data;
   check('the certificate is minted with a public number', minted.state === 'NOTARIZED_MINTED' && /^CC-\d{4}-\d{6}$/.test(minted.certificateNumber), `${minted.certificateNumber} token=${minted.sbtTokenId}`);
 
@@ -230,6 +242,9 @@ async function main() {
   check('public verification by certificate number finds the case certificate on the chain', v.valid === true && v.source === 'blockchain' && v.certificateNumber === minted.certificateNumber);
   check('verification shows the rules, expiry, and who signed — by role, not by name', v.case?.profileId === 'POA' && v.case.expired === false && v.case.parties.length === 2 && v.case.parties.every((p: any) => p.signed) && !JSON.stringify(v.case).includes('did:') && !JSON.stringify(v.case).includes('0x' + alice.address.slice(2).toLowerCase()));
   check("the notary's CA signature is re-validated against the parties root and matches the chain", v.caValidation?.valid === true && v.caValidation?.matchesOnChain === true, v.caValidation?.errors?.join(';'));
+  check('verification checks the office seal and the time-stamp too', v.caValidation?.orgSeal?.valid === true && v.caValidation?.timestamp?.valid === true && v.caValidation.timestamp.simulated === true, JSON.stringify(v.caValidation?.errors));
+  const delivered = (await axios.get(`${API}/api/cases/${c.id}/events`, nAuth)).data.filter((e: any) => e.type === 'CERTIFICATE_DELIVERED');
+  check('the certificate was handed to both parties (simulated delivery)', delivered.length === 2);
   const rec = (await axios.post(`${API}/api/notarization/reconcile`, {}, nAuth)).data;
   check('reconcile does not report the case request as an orphan', !rec.orphans.some((o: any) => o.docHash === DOC), JSON.stringify(rec.orphans.filter((o: any) => o.docHash === DOC)));
 
@@ -241,6 +256,13 @@ async function main() {
   const sig2 = await status(axios.post(`${API}/api/cases/${second.data.id}/signatures`, { signature: '0x' + '11'.repeat(65) }, { headers: { Authorization: `Bearer ${second.data.citizenToken}` } }));
   check('and the principal cannot sign before verification (400)', sig2.status === 400, msg(sig2));
   check("one case's token cannot read another case (403)", (await status(axios.get(`${API}/api/cases/${second.data.id}`, aliceAuth))).status === 403);
+
+  const shortReason = await status(axios.post(`${API}/api/cases/${second.data.id}/reject`, { reason: 'no' }, nAuth));
+  check('refusing needs a reason (400)', shortReason.status === 400);
+  const refused = await axios.post(`${API}/api/cases/${second.data.id}/reject`, { reason: 'The document is not a power of attorney.' }, nAuth);
+  const asParty = await axios.get(`${API}/api/cases/${second.data.id}`, { headers: { Authorization: `Bearer ${second.data.citizenToken}` } });
+  check('the notary refuses the case with a reason; the parties can read it', refused.data.rejected === true && String(asParty.data.rejectReason).includes('not a power of attorney'));
+  check('a refused case takes no more steps (409)', (await status(axios.post(`${API}/api/cases/${second.data.id}/video-session`, {}, nAuth))).status === 409);
 
   console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll multi-party case checks passed');
   process.exit(failures ? 1 : 0);
