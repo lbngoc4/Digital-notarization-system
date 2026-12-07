@@ -825,3 +825,126 @@ describe('refusing frees the locks', () => {
     expect(JSON.parse(ctx.events.rows.find((e) => e.type === 'REJECTED').payload).locksReleased).toBe(false);
   });
 });
+
+describe('a will: channel, witness, urgent period, notary statements, sealed record', () => {
+  const WILL_DOC = Buffer.from('my will');
+  const willDto = (over: any = {}) => createDto({
+    profileId: 'WILL',
+    docHash: '0x' + createHash('sha256').update(WILL_DOC).digest('hex'),
+    docName: 'will.pdf',
+    parties: [{ role: 'TESTATOR', address: alice.address }],
+    ...over,
+  });
+  const attest = (ctx: ReturnType<typeof setup>, id: string, kind: string, passed = true, note?: string) => ctx.svc.attest(id, kind, passed, note, notary);
+
+  /** The will opened, the video sealed, the document stored, the testator has signed. */
+  async function signedWill(ctx: ReturnType<typeof setup>) {
+    const opened = await ctx.svc.createCase(willDto() as any);
+    const room = (a: string) => ctx.parties.rows.find((p) => p.address === a).videoRoomId;
+    const a = asParty(opened, alice, room);
+    await ctx.svc.recordVideoSession(opened.id, notary);
+    await ctx.svc.storeDocument(opened.id, { buffer: WILL_DOC }, a);
+    await ctx.svc.submitPartySignature(opened.id, await sign(alice as any, ctx, opened.id, a), a);
+    return opened.id;
+  }
+
+  it('is refused over the remote channel before anything reaches the chain, and runs in person or direct', async () => {
+    const ctx = setup();
+    await expect(ctx.svc.createCase(willDto({ channel: 'E_REMOTE' }) as any)).rejects.toThrow(/cannot be notarized over the channel E_REMOTE/);
+    expect(ctx.chain.initiateCase).not.toHaveBeenCalled();
+    const res: any = await ctx.svc.createCase(willDto({ channel: 'IN_PERSON' }) as any);
+    expect(res.channel).toBe('IN_PERSON');
+    expect(ctx.chain.initiateCase.mock.calls[0][0].channel).toBe(0);
+    const direct = setup();
+    await direct.svc.createCase(willDto() as any);
+    expect(direct.chain.initiateCase.mock.calls[0][0].channel).toBe(1); // the default is direct electronic
+  });
+
+  it('a sale is refused remotely too, a power of attorney may be remote', async () => {
+    const ctx = setup();
+    await expect(ctx.svc.createCase(createDto({ profileId: 'REAL_ESTATE_SALE', assetRef: 'BD100001', parties: [{ role: 'SELLER', address: alice.address }, { role: 'BUYER', address: bob.address }], channel: 'E_REMOTE' }) as any)).rejects.toThrow(/channel E_REMOTE/);
+    await ctx.svc.createCase(createDto({ channel: 'E_REMOTE' }) as any);
+    expect(ctx.chain.initiateCase.mock.calls[0][0].channel).toBe(2);
+  });
+
+  it('a witness is required only when asked for, and then must be among the parties', async () => {
+    const ctx = setup();
+    await expect(ctx.svc.createCase(willDto({ needsWitness: true }) as any)).rejects.toThrow(/witness is required/);
+    expect(ctx.chain.initiateCase).not.toHaveBeenCalled();
+    const res: any = await ctx.svc.createCase(willDto({ needsWitness: true, parties: [{ role: 'TESTATOR', address: alice.address }, { role: 'WITNESS', address: bob.address }] }) as any);
+    expect(res.needsWitness).toBe(true);
+    // a transaction with no witness role cannot ask for one
+    await expect(ctx.svc.createCase(createDto({ needsWitness: true }) as any)).rejects.toThrow(/witness is required/);
+  });
+
+  it('an urgent will is valid for the urgent period only; others cannot be urgent', async () => {
+    const ctx = setup();
+    const res: any = await ctx.svc.createCase(willDto({ urgent: true }) as any);
+    const days = (new Date(res.expiresAt).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(89.9);
+    expect(days).toBeLessThan(90.1);
+    expect(ctx.chain.initiateCase.mock.calls[0][0].expiresAt).toBeGreaterThan(0);
+    await expect(ctx.svc.createCase(willDto({ urgent: true, expiresAt: new Date(Date.now() + 1e9).toISOString(), docHash: '0x' + '55'.repeat(32) }) as any)).rejects.toThrow(/fixed validity/);
+    await expect(ctx.svc.createCase(createDto({ urgent: true }) as any)).rejects.toThrow(/no urgent procedure/);
+    const plain: any = await setup().svc.createCase(willDto() as any);
+    expect(plain.expiresAt).toBeNull();
+  });
+
+  it('the notary cannot seal until both statements are recorded as passed', async () => {
+    const ctx = setup();
+    const id = await signedWill(ctx);
+    await expect(ctx.svc.submitSignature(id, notary)).rejects.toThrow(/not yet stated: CAPACITY, FREE_WILL/);
+    await attest(ctx, id, 'CAPACITY');
+    await expect(ctx.svc.submitSignature(id, notary)).rejects.toThrow(/not yet stated: FREE_WILL/);
+    await attest(ctx, id, 'FREE_WILL');
+    const res: any = await ctx.svc.submitSignature(id, notary);
+    expect(res.state).toBe(S.SIGNED_CA);
+    expect(res.checks.filter((c: any) => c.source === 'NOTARY').map((c: any) => [c.kind, c.result])).toEqual([['CAPACITY', 'PASS'], ['FREE_WILL', 'PASS']]);
+  });
+
+  it('a "no" refuses the case with the reason, which needs words; the case takes no more steps', async () => {
+    const ctx = setup();
+    const opened = await ctx.svc.createCase(willDto() as any);
+    await expect(attest(ctx, opened.id, 'FREE_WILL', false)).rejects.toThrow(/Give the reason/);
+    const res: any = await attest(ctx, opened.id, 'FREE_WILL', false, 'A relative stood over the testator and answered for them.');
+    expect(res.rejected).toBe(true);
+    expect(res.rejectReason).toMatch(/FREE_WILL not satisfied: A relative/);
+    expect(ctx.checksRepo.rows.some((r) => r.kind === 'FREE_WILL' && r.result === 'FAIL')).toBe(true);
+    await expect(attest(ctx, opened.id, 'CAPACITY')).rejects.toThrow(/refused this case/);
+  });
+
+  it('only the statements of the profile can be recorded, and not after sealing', async () => {
+    const ctx = setup();
+    await expect(attest(ctx, (await ctx.svc.createCase(createDto() as any)).id, 'CAPACITY')).rejects.toThrow(/does not ask for CAPACITY/);
+    const will = setup();
+    const id = await signedWill(will);
+    await expect(attest(will, id, 'SOMETHING')).rejects.toThrow(/does not ask for SOMETHING/);
+    await attest(will, id, 'CAPACITY');
+    await attest(will, id, 'FREE_WILL');
+    await will.svc.submitSignature(id, notary);
+    await expect(attest(will, id, 'CAPACITY')).rejects.toThrow(/too late/);
+  });
+
+  it('the public verification of a sealed record shows no type, no person, no document, no party list', async () => {
+    const ctx = setup();
+    ctx.chain.getSBTRecord = jest.fn(async () => ({ docHash: willDto().docHash, notarySignature: '0x' + 'ab'.repeat(64), documentType: 'SEALED', citizenDid: '', status: 'ACTIVE', ipfsCid: 'bafy' }));
+    ctx.chain.isValid = jest.fn(async () => true);
+    const id = await signedWill(ctx);
+    await attest(ctx, id, 'CAPACITY');
+    await attest(ctx, id, 'FREE_WILL');
+    await ctx.svc.submitSignature(id, notary);
+    const row = ctx.cases.rows.find((c) => c.id === id);
+    row.certificateNumber = 'CC-2026-000001';
+    row.sbtTokenId = '5';
+    row.state = S.NOTARIZED_MINTED;
+    const out: any = await ctx.svc.verify('CC-2026-000001');
+    expect(out.record.documentType).toBe('SEALED');
+    expect(out.record.citizenDid).toBeNull();
+    expect(out.record.ipfsCid).toBeNull();
+    expect(out.videoSession).toBeNull();
+    expect(out.case.sealed).toBe(true);
+    expect(out.case.profileId).toBeNull();
+    expect(out.case.parties).toEqual([]);
+    expect(JSON.stringify(out)).not.toMatch(/did:key:zAlice/);
+  });
+});

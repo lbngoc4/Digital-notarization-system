@@ -11,6 +11,10 @@ import { id as keccakId, keccak256, AbiCoder, getAddress } from 'ethers';
  */
 export type Channel = 'IN_PERSON' | 'E_DIRECT' | 'E_REMOTE';
 
+/** On-chain channel number (0 in person, 1 direct electronic, 2 remote) and the bit mask of a list of channels */
+export const CHANNEL_INDEX: Record<Channel, number> = { IN_PERSON: 0, E_DIRECT: 1, E_REMOTE: 2 };
+export const channelMask = (channels: Channel[]) => channels.reduce((m, c) => m | (1 << CHANNEL_INDEX[c]), 0);
+
 export interface RoleRule {
   /** Upper-snake name; on-chain it is keccak256(name) */
   name: string;
@@ -35,7 +39,7 @@ export interface CaseProfile {
   partySignatures: boolean;
   /** Longest allowed validity of the certificate in days; 0 = no cap */
   maxValidityDays: number;
-  /** Declared here and enforced from phase 4 (channel rules); part of the hash already so it cannot change silently */
+  /** Channels the profile may run in. Enforced on-chain when the case is opened (a will is never remote) */
   channels: Channel[];
   requiredDocuments: string[];
   /**
@@ -48,6 +52,17 @@ export interface CaseProfile {
   externalChecks?: string[];
   /** Every party acknowledges each page of the document (a signature over the list of page hashes) */
   signPerPage?: boolean;
+  /** The token and the public verification page show no document type, no DID, no asset, no parties (a will) */
+  sealedRecord?: boolean;
+  /**
+   * The notary must record each of these as passed before sealing; recording one as failed refuses the case.
+   * CAPACITY: the person understands what they are doing. FREE_WILL: no coercion, threat or deceit.
+   */
+  requiredAttestations?: string[];
+  /** A witness is mandatory when the opener says the testator cannot read or sign (the seats are WITNESS) */
+  witnessRole?: string;
+  /** When the case is marked urgent (testator in danger of death) the certificate is valid for this many days only */
+  urgentValidityDays?: number;
   /** Years the record must be kept (informative: storage policy is not enforced yet) */
   retentionYears: number;
 }
@@ -89,6 +104,27 @@ export const CASE_PROFILES: CaseProfile[] = [
     externalChecks: ['ASSET_REGISTRY'],
     signPerPage: true,
     retentionYears: 30,
+  },
+  {
+    id: 'WILL',
+    version: 1,
+    name: 'WILL',
+    description: 'Di chúc: người lập di chúc tự đến, không ủy quyền; người làm chứng chỉ bắt buộc khi người lập di chúc không đọc hoặc không ký được; công chứng viên phải xác nhận năng lực và ý chí tự nguyện trước khi ký; kênh từ xa bị cấm.',
+    legalBasis: ['Luật Công chứng 2024, Điều 58 (công chứng di chúc)', 'NĐ 104/2025/NĐ-CP, Điều 48(2) (không công chứng điện tử di chúc)', 'Bộ luật Dân sự 2015, Điều 630 (di chúc hợp pháp: minh mẫn, tự nguyện)'],
+    roles: [
+      { name: 'TESTATOR', label: 'Người lập di chúc', min: 1, max: 1 },
+      { name: 'WITNESS', label: 'Người làm chứng', min: 0, max: 2 },
+    ],
+    signing: 'SEQUENTIAL',
+    partySignatures: true,
+    maxValidityDays: 0,
+    channels: ['IN_PERSON', 'E_DIRECT'],
+    requiredDocuments: ['Giấy tờ tùy thân của người lập di chúc', 'Giấy tờ chứng minh quyền sở hữu tài sản định để lại (nếu di chúc nêu tài sản cụ thể)'],
+    sealedRecord: true,
+    requiredAttestations: ['CAPACITY', 'FREE_WILL'],
+    witnessRole: 'WITNESS',
+    urgentValidityDays: 90,
+    retentionYears: 0, // [Chưa có] the sources consulted give no retention period for a will
   },
 ];
 

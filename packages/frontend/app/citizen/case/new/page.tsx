@@ -19,6 +19,7 @@ import { apiMessage } from '@/lib/caseLabels';
 import { AlertCircle, FileText, Loader2, Upload, Wallet } from 'lucide-react';
 
 const MAX_SIZE = 10 * 1024 * 1024;
+const CHANNEL_LABEL: Record<string, string> = { IN_PERSON: 'In person at the office', E_DIRECT: 'Electronic, at the office', E_REMOTE: 'Remote (video)' };
 const addresses_dup = (list: string[]) => new Set(list).size !== list.length;
 const VALIDITY = [
   { label: 'No end date', days: 0 },
@@ -43,6 +44,9 @@ export default function NewCase() {
   const [seatsBy, setSeatsBy] = useState<Record<string, string[]>>({}); // role name -> wallet addresses of the OTHER seats
   const [assetRef, setAssetRef] = useState('');
   const [days, setDays] = useState(0);
+  const [channel, setChannel] = useState('E_DIRECT');
+  const [urgent, setUrgent] = useState(false);
+  const [needsWitness, setNeedsWitness] = useState(false);
   const [step, setStep] = useState(1);
   const [proof, setProof] = useState<ZKProofResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,7 +80,9 @@ export default function NewCase() {
     next[k] = value.trim();
     setSeatsBy({ ...seatsBy, [roleName]: next });
   };
-  const canContinue = !!profile && !!file && !!docHash && addressesOk && assetOk;
+  const witnessSeats = profile?.witnessRole ? invited.filter((s) => s.role.name === profile.witnessRole).length : 0;
+  const witnessOk = !needsWitness || witnessSeats > 0;
+  const canContinue = !!profile && !!file && !!docHash && addressesOk && assetOk && witnessOk;
 
   const pick = async (f: File) => {
     setError('');
@@ -108,7 +114,10 @@ export default function NewCase() {
           profileId: profile.id,
           docHash,
           docName: file.name,
-          expiresAt: days ? new Date(Date.now() + days * 86_400_000).toISOString() : undefined,
+          expiresAt: days && !urgent ? new Date(Date.now() + days * 86_400_000).toISOString() : undefined,
+          channel,
+          urgent: urgent || undefined,
+          needsWitness: needsWitness || undefined,
           assetRef: profile.assetRef ? assetRef.trim() : undefined,
           parties: [{ role: profile.roles[0].name, address }, ...invited.map((s) => ({ role: s.role.name, address: s.addr }))],
           citizenDid,
@@ -165,7 +174,7 @@ export default function NewCase() {
           <>
             <label className="block">
               <span className="text-sm text-text-secondary">Type of transaction</span>
-              <select value={profileId} onChange={(e) => { setProfileId(e.target.value); setSeatsBy({}); setAssetRef(''); }} className="input w-full mt-1">
+              <select value={profileId} onChange={(e) => { const next = profiles.find((p) => p.id === e.target.value); setProfileId(e.target.value); setSeatsBy({}); setAssetRef(''); setUrgent(false); setNeedsWitness(false); setChannel(next && !next.channels.includes('E_DIRECT') ? next.channels[0] : 'E_DIRECT'); }} className="input w-full mt-1">
                 {profiles.map((p) => <option key={p.id} value={p.id}>{p.id} · {p.name.replace(/_/g, ' ').toLowerCase()}</option>)}
               </select>
             </label>
@@ -225,12 +234,39 @@ export default function NewCase() {
               {invited.length > 0 && addresses_dup(lower) && <p className="text-xs text-status-error">Each party needs a different wallet.</p>}
             </div>
 
-            <label className="block">
-              <span className="text-sm text-text-secondary">Valid for</span>
-              <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="input w-full mt-1">
-                {VALIDITY.map((v) => <option key={v.days} value={v.days}>{v.label}</option>)}
-              </select>
-            </label>
+            {profile && (
+              <label className="block">
+                <span className="text-sm text-text-secondary">How the notarization is conducted</span>
+                <select value={channel} onChange={(e) => setChannel(e.target.value)} className="input w-full mt-1">
+                  {profile.channels.map((c) => <option key={c} value={c}>{CHANNEL_LABEL[c]}</option>)}
+                </select>
+                {!profile.channels.includes('E_REMOTE') && <span className="text-xs text-text-secondary">This kind of transaction cannot be notarized remotely; the contract refuses it.</span>}
+              </label>
+            )}
+
+            {profile?.witnessRole && (
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" checked={needsWitness} onChange={(e) => setNeedsWitness(e.target.checked)} className="mt-1" />
+                <span>A witness is needed (for example the person cannot read or sign). Add them above as {profile.roles.find((r) => r.name === profile.witnessRole)?.label.toLowerCase()}.
+                  {needsWitness && !witnessOk && <span className="block text-status-error">Add at least one witness wallet.</span>}</span>
+              </label>
+            )}
+
+            {!!profile?.urgentValidityDays && (
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} className="mt-1" />
+                <span>Urgent (the person is in danger of death): the certificate is valid for {profile.urgentValidityDays} days only.</span>
+              </label>
+            )}
+
+            {!urgent && (
+              <label className="block">
+                <span className="text-sm text-text-secondary">Valid for</span>
+                <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="input w-full mt-1">
+                  {VALIDITY.map((v) => <option key={v.days} value={v.days}>{v.label}</option>)}
+                </select>
+              </label>
+            )}
 
             {error && <p role="alert" className="text-sm text-status-error">{error}</p>}
             <button disabled={!canContinue} onClick={() => setStep(2)} className="btn-primary w-full py-3">Continue</button>

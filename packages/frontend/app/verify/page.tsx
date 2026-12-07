@@ -57,6 +57,10 @@ export default function VerifyPortal() {
                 assetChecked: !!res.case.assetChecked,
                 pageCount: res.case.pageCount,
                 pagesAcknowledged: res.case.pagesAcknowledged,
+                sealed: !!res.case.sealed,
+                partyCount: res.case.partyCount,
+                urgent: !!res.case.urgent,
+                channel: res.case.channel,
                 officeSealValid: !!res.caValidation?.orgSeal?.valid,
                 timeStamp: res.caValidation?.timestamp?.valid ? res.caValidation.timestamp.genTime : null,
               }

@@ -58,11 +58,11 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
     await workflow.registerProfile(
       POA, "POA", PROFILE_HASH,
       [{ role: PRINCIPAL, min: 1, max: 1 }, { role: AGENT, min: 1, max: 1 }],
-      opts.sequential ?? true, opts.partySignatures ?? true, opts.maxValidity ?? 0n,
+      opts.sequential ?? true, opts.partySignatures ?? true, opts.maxValidity ?? 0n, 7, false,
     );
   }
   async function openCase(doc = DOC, expiresAt = 0n, parties = poaParties()) {
-    await workflow.connect(relayer).initiateCase(POA, doc, ethers.ZeroHash, expiresAt, parties, people.alice.did, await proofFor(alice, "alice"));
+    await workflow.connect(relayer).initiateCase(POA, doc, ethers.ZeroHash, 1, expiresAt, parties, people.alice.did, await proofFor(alice, "alice"));
     return workflow.activeRequestOf(doc);
   }
   async function join(id: bigint, signer: any, person: string) {
@@ -126,29 +126,29 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
 
   it("registers a profile (admin only), keeps its hash, and never lets it be overwritten", async function () {
     const roles = [{ role: PRINCIPAL, min: 1, max: 1 }, { role: AGENT, min: 1, max: 1 }];
-    await expect(workflow.connect(stranger).registerProfile(POA, "POA", PROFILE_HASH, roles, true, true, 0))
+    await expect(workflow.connect(stranger).registerProfile(POA, "POA", PROFILE_HASH, roles, true, true, 0, 7, false))
       .to.be.revertedWithCustomError(workflow, "AccessControlUnauthorizedAccount");
-    await expect(workflow.registerProfile(POA, "POA", PROFILE_HASH, roles, true, true, 0))
+    await expect(workflow.registerProfile(POA, "POA", PROFILE_HASH, roles, true, true, 0, 7, false))
       .to.emit(workflow, "ProfileRegistered").withArgs(POA, "POA", PROFILE_HASH);
 
     const p = await workflow.getProfile(POA);
     expect(p.hash).to.equal(PROFILE_HASH);
     expect(p.active).to.equal(true);
     expect(p.roles.length).to.equal(2);
-    await expect(workflow.registerProfile(POA, "POA", ethers.id("other"), roles, true, true, 0))
+    await expect(workflow.registerProfile(POA, "POA", ethers.id("other"), roles, true, true, 0, 7, false))
       .to.be.revertedWithCustomError(workflow, "ProfileAlreadyRegistered");
     await expect(workflow.getProfile(ethers.id("nope"))).to.be.revertedWithCustomError(workflow, "UnknownProfile");
   });
 
   it("rejects malformed profiles", async function () {
     const ok = [{ role: PRINCIPAL, min: 1, max: 1 }];
-    const reg = (id: string, name: string, hash: string, roles: any[]) => workflow.registerProfile(id, name, hash, roles, false, false, 0);
+    const reg = (id: string, name: string, hash: string, roles: any[]) => workflow.registerProfile(id, name, hash, roles, false, false, 0, 7, false);
     await expect(reg(ethers.ZeroHash, "X", PROFILE_HASH, ok)).to.be.revertedWithCustomError(workflow, "BadProfileId");
     await expect(reg(await workflow.LEGACY_PROFILE(), "X", PROFILE_HASH, ok)).to.be.revertedWithCustomError(workflow, "BadProfileId");
     await expect(reg(POA, "X", ethers.ZeroHash, ok)).to.be.revertedWithCustomError(workflow, "EmptyProfileHash");
     await expect(reg(POA, "", PROFILE_HASH, ok)).to.be.revertedWithCustomError(workflow, "BadProfileName");
     await expect(reg(POA, "X", PROFILE_HASH, [])).to.be.revertedWithCustomError(workflow, "BadRoleCount");
-    await expect(reg(POA, "X", PROFILE_HASH, [{ role: PRINCIPAL, min: 0, max: 1 }])).to.be.revertedWithCustomError(workflow, "BadRoleBounds");
+    await expect(reg(POA, "X", PROFILE_HASH, [{ role: PRINCIPAL, min: 0, max: 0 }])).to.be.revertedWithCustomError(workflow, "BadRoleBounds");
     await expect(reg(POA, "X", PROFILE_HASH, [{ role: PRINCIPAL, min: 2, max: 1 }])).to.be.revertedWithCustomError(workflow, "BadRoleBounds");
     await expect(reg(POA, "X", PROFILE_HASH, [ok[0], ok[0]])).to.be.revertedWithCustomError(workflow, "DuplicateRole");
   });
@@ -157,19 +157,19 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
     await registerPoa();
     await workflow.setProfileActive(POA, false);
     const proof = await proofFor(alice, "alice");
-    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 0, poaParties(), "did:alice", proof))
+    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 1, 0, poaParties(), "did:alice", proof))
       .to.be.revertedWithCustomError(workflow, "ProfileIsNotActive");
-    await expect(workflow.connect(relayer).initiateCase(ethers.id("nope"), DOC, ethers.ZeroHash, 0, poaParties(), "did:alice", proof))
+    await expect(workflow.connect(relayer).initiateCase(ethers.id("nope"), DOC, ethers.ZeroHash, 1, 0, poaParties(), "did:alice", proof))
       .to.be.revertedWithCustomError(workflow, "UnknownProfile");
     await workflow.setProfileActive(POA, true);
-    await workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 0, poaParties(), "did:alice", proof);
+    await workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 1, 0, poaParties(), "did:alice", proof);
   });
 
   // ---- opening and joining -------------------------------------------------------------------
 
   it("opens a case: the opener's proof is checked, the parties are fixed, the profile hash is anchored", async function () {
     await registerPoa();
-    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 0, poaParties(), "did:alice", await proofFor(alice, "alice")))
+    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 1, 0, poaParties(), "did:alice", await proofFor(alice, "alice")))
       .to.emit(workflow, "CaseOpened").withArgs(1n, POA, 2n, 0n);
 
     const info = await workflow.caseInfo(1);
@@ -190,7 +190,7 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
   it("checks the invitee list against the profile", async function () {
     await registerPoa();
     const proof = await proofFor(alice, "alice");
-    const open = (parties: any[]) => workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 0, parties, "did:alice", proof);
+    const open = (parties: any[]) => workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 1, 0, parties, "did:alice", proof);
     await expect(open([])).to.be.revertedWithCustomError(workflow, "BadPartyCount");
     await expect(open([{ wallet: alice.address, role: PRINCIPAL }])).to.be.revertedWithCustomError(workflow, "WrongNumberOfPartiesForARole");
     await expect(open([{ wallet: alice.address, role: PRINCIPAL }, { wallet: bob.address, role: ethers.id("WITNESS") }]))
@@ -200,7 +200,7 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
     await expect(open([{ wallet: alice.address, role: PRINCIPAL }, { wallet: ethers.ZeroAddress, role: AGENT }]))
       .to.be.revertedWithCustomError(workflow, "ZeroParty");
     // the opener is the first invitee, so here bob opens (his proof) with the roles in the wrong order
-    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 0,
+    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 1, 0,
       [{ wallet: bob.address, role: AGENT }, { wallet: alice.address, role: PRINCIPAL }], "did:bob", await proofFor(bob, "bob")))
       .to.be.revertedWithCustomError(workflow, "PartiesOutOfRoleOrder");
     await expect(open([{ wallet: alice.address, role: PRINCIPAL }, { wallet: bob.address, role: AGENT }, { wallet: carol.address, role: AGENT }]))
@@ -210,7 +210,7 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
   it("the opener's proof must be bound to the first invitee", async function () {
     await registerPoa();
     // bob's proof, but alice is the opener
-    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 0, poaParties(), "did:alice", await proofFor(bob, "bob", "did:alice")))
+    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 1, 0, poaParties(), "did:alice", await proofFor(bob, "bob", "did:alice")))
       .to.be.revertedWith("ZKP: proof bound to another address");
   });
 
@@ -244,7 +244,7 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
     };
     // the opener used another secret, so first prove the guard with two seats using the SAME secret
     const id2 = await (async () => {
-      await workflow.connect(relayer).initiateCase(POA, DOC2, ethers.ZeroHash, 0, poaParties(), people.alice.did, await mk(alice));
+      await workflow.connect(relayer).initiateCase(POA, DOC2, ethers.ZeroHash, 1, 0, poaParties(), people.alice.did, await mk(alice));
       return workflow.activeRequestOf(DOC2);
     })();
     await expect(workflow.connect(relayer).joinCase(id2, bob.address, people.alice.did, await mk(bob)))
@@ -256,7 +256,7 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
   it("does not let the same document be opened twice, and freeing works after revocation", async function () {
     await registerPoa();
     const id = await openCase(DOC);
-    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 0, poaParties(), "did:alice", await proofFor(alice, "alice")))
+    await expect(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 1, 0, poaParties(), "did:alice", await proofFor(alice, "alice")))
       .to.be.revertedWith("Workflow: document already has an active notarization");
     await workflow.revokeNotarization(id, "cancelled");
     await openCase(DOC);
@@ -266,7 +266,7 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
     await registerPoa();
     const ASSET = ethers.id("LAND:BD123456");
     const open = (doc: string, asset: string) =>
-      workflow.connect(relayer).initiateCase(POA, doc, asset, 0, poaParties(), people.alice.did, proofCache);
+      workflow.connect(relayer).initiateCase(POA, doc, asset, 1, 0, poaParties(), people.alice.did, proofCache);
     const proofCache = await proofFor(alice, "alice");
     await open(DOC, ASSET);
     const first = await workflow.activeRequestOf(DOC);
@@ -395,13 +395,65 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
     await workflow.connect(notary).submitCASignature(id, "0x11", "did:n");
   });
 
+  // ---- channel and sealed record (will) ------------------------------------------------------
+
+  const WILL = ethers.id("WILL@1");
+  const TESTATOR = ethers.id("TESTATOR");
+  const WITNESS = ethers.id("WITNESS");
+  const registerWill = () =>
+    workflow.registerProfile(WILL, "WILL", ethers.id("will-rules"),
+      [{ role: TESTATOR, min: 1, max: 1 }, { role: WITNESS, min: 0, max: 2 }], true, true, 0, 3, true);
+  const openWill = async (doc: string, channel: number, parties: any[]) =>
+    workflow.connect(relayer).initiateCase(WILL, doc, ethers.ZeroHash, channel, 0, parties, people.alice.did, await proofFor(alice, "alice"));
+
+  it("the channel is checked on-chain against the profile: a will cannot be opened remotely", async function () {
+    await registerWill();
+    const testatorOnly = [{ wallet: alice.address, role: TESTATOR }];
+    await expect(openWill(DOC, 2, testatorOnly)).to.be.revertedWithCustomError(workflow, "ChannelNotAllowed");
+    await expect(openWill(DOC, 3, testatorOnly)).to.be.revertedWithCustomError(workflow, "ChannelNotAllowed");
+    await openWill(DOC, 0, testatorOnly);
+    const id = await workflow.activeRequestOf(DOC);
+    expect((await workflow.caseInfo(id)).channel).to.equal(0);
+    // direct electronic is allowed too
+    await openWill(DOC2, 1, testatorOnly);
+    // a profile cannot be registered with no channel, or an unknown one
+    for (const bad of [0, 8]) {
+      await expect(workflow.registerProfile(ethers.id("X@1"), "X", PROFILE_HASH, [{ role: TESTATOR, min: 1, max: 1 }], false, false, 0, bad, false))
+        .to.be.revertedWithCustomError(workflow, "BadChannels");
+    }
+  });
+
+  it("a role with min 0 is optional (witnesses): the case opens with or without them, within the maximum", async function () {
+    await registerWill();
+    const witnesses = (n: number) => [alice, bob, carol].slice(1, 1 + n).map((w) => ({ wallet: w.address, role: WITNESS }));
+    const t = { wallet: alice.address, role: TESTATOR };
+    await openWill(DOC, 1, [t]);
+    await openWill(DOC2, 1, [t, ...witnesses(2)]);
+    await expect(openWill(ethers.id("doc3"), 1, [t, ...witnesses(2), { wallet: stranger.address, role: WITNESS }]))
+      .to.be.revertedWithCustomError(workflow, "WrongNumberOfPartiesForARole");
+  });
+
+  it("a sealed profile puts neither the type nor the DID on the token", async function () {
+    await registerWill();
+    await openWill(DOC, 1, [{ wallet: alice.address, role: TESTATOR }]);
+    const id = await workflow.activeRequestOf(DOC);
+    await toVideo(id);
+    await workflow.submitPartySignature(id, 0, await partySig(id, 0, alice));
+    await workflow.connect(notary).submitCASignature(id, "0x11", "did:n");
+    await workflow.connect(notary).mintNotarization(id, "cid");
+    const rec = await sbt.getRecord((await workflow.getRequest(id)).sbtTokenId);
+    expect(rec.documentType).to.equal("SEALED");
+    expect(rec.citizenDid).to.equal("");
+    expect(rec.docHash).to.equal(DOC);
+  });
+
   // ---- expiry --------------------------------------------------------------------------------
 
   it("an expiry is bounded by the profile and in the future", async function () {
     await registerPoa({ maxValidity: 30n * DAY });
     const now = BigInt(await time.latest());
     const proof = await proofFor(alice, "alice");
-    const open = (e: bigint) => workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, e, poaParties(), "did:alice", proof);
+    const open = (e: bigint) => workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 1, e, poaParties(), "did:alice", proof);
     await expect(open(now - 10n)).to.be.revertedWithCustomError(workflow, "ExpiryInThePast");
     await expect(open(now + 31n * DAY)).to.be.revertedWithCustomError(workflow, "ValidityTooLong");
     await open(now + 20n * DAY);
@@ -462,7 +514,7 @@ describe("NotarizationWorkflow - profiles and multi-party cases", function () {
     await registerPoa();
     const proofA = await proofFor(alice, "alice");
     const g = async (tx: any) => (await (await tx).wait()).gasUsed as bigint;
-    const gOpen = await g(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 0, poaParties(), "did:alice", proofA));
+    const gOpen = await g(workflow.connect(relayer).initiateCase(POA, DOC, ethers.ZeroHash, 1, 0, poaParties(), "did:alice", proofA));
     const gJoin = await g(workflow.connect(relayer).joinCase(1, bob.address, people.bob.did, await proofFor(bob, "bob")));
     const req = await workflow.getRequest(1);
     const gVid = await g(workflow.connect(notary).recordVideoSession(1, VID, req.createdAt + 1n, req.createdAt + 20n));

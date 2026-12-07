@@ -4,7 +4,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { NotaryGuard } from '../auth/notary.guard';
 import { ParticipantGuard } from '../auth/participant.guard';
 import { CaseService } from './case.service';
-import { CreateCaseDto, JoinCaseDto, PartySignatureDto, RejectCaseDto } from './dto/case.dto';
+import { AttestDto, CreateCaseDto, JoinCaseDto, PartySignatureDto, RejectCaseDto } from './dto/case.dto';
 
 const actorOf = (req: any) => ({ notary: req.notary, citizen: req.citizen });
 
@@ -99,6 +99,14 @@ export class CaseController {
   @HttpCode(HttpStatus.OK)
   runChecks(@Param('id') id: string, @Req() req: any) {
     return this.cases.runChecks(id, req.notary);
+  }
+
+  /** The notary states that the person has capacity / acts freely. A "no" refuses the case (Điều 42(2) Luật CC). */
+  @Post(':id/attest')
+  @UseGuards(NotaryGuard)
+  @HttpCode(HttpStatus.OK)
+  attest(@Param('id') id: string, @Body() body: AttestDto, @Req() req: any) {
+    return this.cases.attest(id, body.kind, body.passed, body.note, req.notary);
   }
 
   // ---- party steps --------------------------------------------------------------------------

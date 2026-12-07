@@ -13,12 +13,12 @@ const WORKFLOW_ABI = [
   'function revokeNotarization(uint256 requestId, string reason) external',
   'function activeRequestOf(bytes32 docHash) external view returns (uint256)',
   'function getRequest(uint256 requestId) external view returns (tuple(uint256 id, address citizenAddress, string citizenDid, bytes32 docHash, string documentType, bytes32 citizenIdCommitmentHash, uint8 state, uint256 createdAt, uint256 updatedAt, bytes32 videoSessionHash, uint256 videoSessionStart, uint256 videoSessionEnd, bytes caSignature, address notaryAddress, string notaryDid, uint256 sbtTokenId, string ipfsCid))',
-  'function registerProfile(bytes32 profileId, string name, bytes32 profileHash, tuple(bytes32 role, uint8 min, uint8 max)[] roles, bool sequential, bool partySignatures, uint64 maxValidity) external',
-  'function getProfile(bytes32 profileId) external view returns (tuple(string name, bytes32 hash, bool registered, bool active, bool sequential, bool partySignatures, uint64 maxValidity, tuple(bytes32 role, uint8 min, uint8 max)[] roles))',
-  'function initiateCase(bytes32 profileId, bytes32 docHash, bytes32 assetKey, uint64 expiresAt, tuple(address wallet, bytes32 role)[] invitees, string openerDid, tuple(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) proof) external returns (uint256)',
+  'function registerProfile(bytes32 profileId, string name, bytes32 profileHash, tuple(bytes32 role, uint8 min, uint8 max)[] roles, bool sequential, bool partySignatures, uint64 maxValidity, uint8 channels, bool sealedRecord) external',
+  'function getProfile(bytes32 profileId) external view returns (tuple(string name, bytes32 hash, bool registered, bool active, bool sequential, bool partySignatures, uint64 maxValidity, uint8 channels, bool sealedRecord, tuple(bytes32 role, uint8 min, uint8 max)[] roles))',
+  'function initiateCase(bytes32 profileId, bytes32 docHash, bytes32 assetKey, uint8 channel, uint64 expiresAt, tuple(address wallet, bytes32 role)[] invitees, string openerDid, tuple(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) proof) external returns (uint256)',
   'function joinCase(uint256 requestId, address wallet, string did, tuple(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) proof) external',
   'function submitPartySignature(uint256 requestId, uint256 partyIndex, bytes signature) external',
-  'function caseInfo(uint256 requestId) external view returns (bytes32 profileId, bytes32 profileHash, uint64 expiresAt, uint8 partyCount, uint8 joinedCount, uint8 signedCount, bool partySignaturesRequired, bytes32 partiesRoot)',
+  'function caseInfo(uint256 requestId) external view returns (bytes32 profileId, bytes32 profileHash, uint64 expiresAt, uint8 channel, uint8 partyCount, uint8 joinedCount, uint8 signedCount, bool partySignaturesRequired, bytes32 partiesRoot)',
   'function getParties(uint256 requestId) external view returns (tuple(address wallet, bytes32 role, bytes32 commitment, bool joined, uint64 joinedAt, uint64 signedAt, string did)[])',
   'function isValid(uint256 requestId) external view returns (bool)',
   'function eip712Domain() external view returns (bytes1 fields, string name, string version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] extensions)',
@@ -214,11 +214,11 @@ export class BlockchainService implements OnModuleInit {
   }
 
   /** The profile as registered on-chain, or null when it is not registered. */
-  async getProfile(profileId: string): Promise<{ name: string; hash: string; active: boolean; sequential: boolean; partySignatures: boolean; maxValidity: bigint } | null> {
+  async getProfile(profileId: string): Promise<{ name: string; hash: string; active: boolean; sequential: boolean; partySignatures: boolean; maxValidity: bigint; channels: number; sealedRecord: boolean } | null> {
     const wf = this.requireWorkflow();
     try {
       const p = await wf.getProfile(profileId);
-      return { name: p.name, hash: p.hash, active: p.active, sequential: p.sequential, partySignatures: p.partySignatures, maxValidity: p.maxValidity };
+      return { name: p.name, hash: p.hash, active: p.active, sequential: p.sequential, partySignatures: p.partySignatures, maxValidity: p.maxValidity, channels: Number(p.channels), sealedRecord: p.sealedRecord };
     } catch (err: any) {
       if (err.revert?.name === 'UnknownProfile') return null;
       throw err;
@@ -233,17 +233,17 @@ export class BlockchainService implements OnModuleInit {
 
   async registerProfile(args: {
     profileId: string; name: string; hash: string; roles: { role: string; min: number; max: number }[];
-    sequential: boolean; partySignatures: boolean; maxValidity: number;
+    sequential: boolean; partySignatures: boolean; maxValidity: number; channels: number; sealedRecord: boolean;
   }): Promise<string> {
-    const tx = await this.requireWorkflow().registerProfile(args.profileId, args.name, args.hash, args.roles, args.sequential, args.partySignatures, args.maxValidity);
+    const tx = await this.requireWorkflow().registerProfile(args.profileId, args.name, args.hash, args.roles, args.sequential, args.partySignatures, args.maxValidity, args.channels, args.sealedRecord);
     return (await tx.wait()).hash;
   }
 
   async initiateCase(args: {
-    profileId: string; docHash: string; assetKey?: string; expiresAt: number; invitees: { wallet: string; role: string }[];
+    profileId: string; docHash: string; assetKey?: string; channel: number; expiresAt: number; invitees: { wallet: string; role: string }[];
     openerDid: string; proof: { pA: any; pB: any; pC: any; pubSignals: bigint[] };
   }): Promise<{ requestId: string; txHash: string }> {
-    const tx = await this.requireWorkflow().initiateCase(args.profileId, args.docHash, args.assetKey ?? ethers.ZeroHash, BigInt(args.expiresAt), args.invitees, args.openerDid, args.proof);
+    const tx = await this.requireWorkflow().initiateCase(args.profileId, args.docHash, args.assetKey ?? ethers.ZeroHash, args.channel, BigInt(args.expiresAt), args.invitees, args.openerDid, args.proof);
     const receipt = await tx.wait();
     return { requestId: this.requestIdOf(receipt), txHash: receipt.hash };
   }
@@ -267,7 +267,7 @@ export class BlockchainService implements OnModuleInit {
   async getCaseInfo(requestId: string) {
     const i = await this.requireWorkflow().caseInfo(BigInt(requestId));
     return {
-      profileId: i.profileId as string, profileHash: i.profileHash as string, expiresAt: Number(i.expiresAt),
+      profileId: i.profileId as string, profileHash: i.profileHash as string, expiresAt: Number(i.expiresAt), channel: Number(i.channel),
       partyCount: Number(i.partyCount), joinedCount: Number(i.joinedCount), signedCount: Number(i.signedCount),
       partySignaturesRequired: i.partySignaturesRequired as boolean, partiesRoot: i.partiesRoot as string,
     };

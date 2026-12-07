@@ -86,6 +86,18 @@ export class CaseEntity {
   @Column({ nullable: true })
   assetKey: string;
 
+  /** IN_PERSON | E_DIRECT | E_REMOTE: how the case is conducted (the contract checks it against the profile) */
+  @Column({ type: 'varchar', default: 'E_DIRECT' })
+  channel: string;
+
+  /** Urgent case (e.g. a will of someone in danger of death): the certificate is valid for a short time only */
+  @Column({ type: 'boolean', default: false })
+  urgent: boolean;
+
+  /** A witness is required (e.g. the testator cannot read or sign) */
+  @Column({ type: 'boolean', default: false })
+  needsWitness: boolean;
+
   /** Hash of every page of the document (JSON array), fixed when the document is stored; for pages signed one by one */
   @Column({ type: 'text', nullable: true })
   pageHashes: string;
@@ -239,14 +251,14 @@ export class CaseCheckEntity {
   @Column()
   caseId: string;
 
-  /** ASSET_REGISTRY | ASSET_OWNER */
+  /** ASSET_REGISTRY | ASSET_OWNER | CAPACITY | FREE_WILL (a notary's statement) */
   @Column()
   kind: string;
 
   @Column()
   source: string;
 
-  /** CLEAR | RESTRAINED | MORTGAGED | NOT_FOUND | OWNER_MISMATCH | OWNER_UNVERIFIED */
+  /** CLEAR | RESTRAINED | MORTGAGED | NOT_FOUND | OWNER_MISMATCH | OWNER_UNVERIFIED | PASS | FAIL */
   @Column()
   result: string;
 

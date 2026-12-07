@@ -23,7 +23,7 @@ import { CitizenAuthService } from '../auth/citizen-auth.service';
 import { StorageService } from '../storage/storage.service';
 import { CERTIFICATE_NUMBER_RE } from '../notarization/notarization.service';
 import { CreateCaseDto, JoinCaseDto, PartyEvidenceDto } from './dto/case.dto';
-import { CaseProfile, checkParties, findProfile, partiesRoot, profileHash, profileKey, roleKey } from './case-profile';
+import { CHANNEL_INDEX, CaseProfile, checkParties, findProfile, partiesRoot, profileHash, profileKey, roleKey } from './case-profile';
 import { CaseProfilesService } from './case-profiles.service';
 import { AssetRegistryService } from './asset-registry.service';
 import { pageHashesOf } from './case-pages';
@@ -165,7 +165,7 @@ export class CaseService {
       pageCount: c.pageHashes ? (JSON.parse(c.pageHashes) as string[]).length : 0,
       rejected: !!c.rejectedAt,
       sealed: !!(c.orgSeal && c.timestampToken),
-      profile: profile && { id: profile.id, version: profile.version, name: profile.name, signing: profile.signing, partySignatures: profile.partySignatures, roles: profile.roles },
+      profile: profile && { id: profile.id, version: profile.version, name: profile.name, signing: profile.signing, partySignatures: profile.partySignatures, roles: profile.roles, requiredAttestations: profile.requiredAttestations ?? [], sealedRecord: !!profile.sealedRecord },
       parties: list.map((p) => this.partyView(p, sigs, !!actor?.notary, photos)),
       signedCount: sigs.size,
     };
@@ -264,6 +264,29 @@ export class CaseService {
     return { ok: !out.problem, problem: out.problem ?? null, checks: await this.checks.find({ where: { caseId: c.id } }) };
   }
 
+  /**
+   * The notary states, for a profile that asks for it, that the person has capacity and acts freely. A "no" is a
+   * refusal of the case (Điều 42(2) Luật CC), with the reason kept; a "yes" is a record that the seal needs.
+   */
+  async attest(id: string, kind: string, passed: boolean, note: string | undefined, notary: { id: string }) {
+    const c = await this.loadOpen(id);
+    const profile = this.profileOf(c);
+    if (!profile.requiredAttestations?.includes(kind)) throw new BadRequestException(`${profile.name} does not ask for ${kind}`);
+    if (c.state !== WorkflowState.INITIATED && c.state !== WorkflowState.VIDEO_VERIFIED) throw new BadRequestException('It is too late to record this: the notary has already sealed the case');
+    const text = String(note ?? '').trim();
+    if (!passed && text.length < 10) throw new BadRequestException('Give the reason for refusing (at least 10 characters)');
+    await this.checks.save(this.checks.create({ caseId: c.id, kind, source: 'NOTARY', result: passed ? 'PASS' : 'FAIL', detail: JSON.stringify({ note: text || null }), by: `notary:${notary.id}` }));
+    await this.log(c.id, `notary:${notary.id}`, passed ? 'ATTESTED' : 'ATTESTATION_FAILED', { kind });
+    if (!passed) return this.reject(id, `${kind} not satisfied: ${text}`, notary);
+    return this.view(c, { notary });
+  }
+
+  /** The statements a profile requires that the notary has not recorded as passed */
+  private async missingAttestations(c: CaseEntity, profile: CaseProfile): Promise<string[]> {
+    const rows = await this.checks.find({ where: { caseId: c.id, source: 'NOTARY', result: 'PASS' } });
+    return (profile.requiredAttestations ?? []).filter((k) => !rows.some((r) => r.kind === k));
+  }
+
   async checksOf(id: string, actor: Actor) {
     const c = await this.load(id);
     this.assertCanRead(c, actor);
@@ -276,8 +299,20 @@ export class CaseService {
     const problem = checkParties(profile, dto.parties);
     if (problem) throw new BadRequestException(problem);
 
+    const channel = dto.channel ?? 'E_DIRECT';
+    if (!profile.channels.includes(channel)) {
+      throw new BadRequestException(`${profile.name} cannot be notarized over the channel ${channel}; allowed: ${profile.channels.join(', ')}`);
+    }
+    if (dto.needsWitness && !(profile.witnessRole && dto.parties.some((p) => p.role === profile.witnessRole))) {
+      throw new BadRequestException(`A witness is required for this case: add a ${profile.witnessRole ?? 'WITNESS'}`);
+    }
+    if (dto.urgent && !profile.urgentValidityDays) throw new BadRequestException(`${profile.name} has no urgent procedure`);
+    if (dto.urgent && dto.expiresAt) throw new BadRequestException('An urgent case has a fixed validity: do not give an end date');
+
     let expiresAt: Date | null = null;
-    if (dto.expiresAt) {
+    if (dto.urgent) {
+      expiresAt = new Date(Date.now() + profile.urgentValidityDays! * 86_400_000);
+    } else if (dto.expiresAt) {
       expiresAt = new Date(dto.expiresAt);
       if (!(expiresAt.getTime() > Date.now())) throw new BadRequestException('The end of validity must be in the future');
       if (profile.maxValidityDays > 0 && expiresAt.getTime() > Date.now() + profile.maxValidityDays * 86_400_000) {
@@ -310,6 +345,7 @@ export class CaseService {
         profileId: profileKey(profile),
         docHash: dto.docHash,
         assetKey: asset?.key,
+        channel: CHANNEL_INDEX[channel],
         expiresAt: expiresAt ? Math.floor(expiresAt.getTime() / 1000) : 0,
         invitees: dto.parties.map((p) => ({ wallet: p.address, role: roleKey(p.role) })),
         openerDid: dto.citizenDid,
@@ -329,6 +365,9 @@ export class CaseService {
         expiresAt,
         assetRef: asset?.ref ?? null,
         assetKey: asset?.key ?? null,
+        channel,
+        urgent: !!dto.urgent,
+        needsWitness: !!dto.needsWitness,
       }),
     );
     const rows: CasePartyEntity[] = [];
@@ -621,6 +660,9 @@ export class CaseService {
         throw new BadRequestException(out.problem);
       }
     }
+
+    const missing = await this.missingAttestations(c, profile);
+    if (missing.length) throw new BadRequestException(`The notary has not yet stated: ${missing.join(', ')}`);
 
     const caProvider = await this.pki.caOfNotary(notary.id);
     if (!caProvider) throw new BadRequestException('No certificate for this notary');
@@ -931,23 +973,29 @@ export class CaseService {
     }
     const videoSessions = await Promise.all(list.map((p) => this.sessions.getEvidence(p.videoRoomId)));
     const sigs = await this.signatures.find({ where: { caseId: c.id } });
+    // A sealed record (a will) says only that a valid certificate exists: no type, no person, no document location
+    const hidden = !!profile?.sealedRecord;
     return {
       source,
       tokenId: c.sbtTokenId,
       certificateNumber: c.certificateNumber,
-      record,
+      record: hidden ? { ...record, documentType: 'SEALED', citizenDid: null, ipfsCid: null } : record,
       valid,
       caValidation,
-      videoSession: videoSessions[0] ?? null,
+      videoSession: hidden ? null : (videoSessions[0] ?? null),
       case: {
-        profileId: c.profileId,
+        sealed: hidden,
+        channel: c.channel,
+        urgent: c.urgent,
+        profileId: hidden ? null : c.profileId,
         profileVersion: c.profileVersion,
         profileHash: c.profileHash,
         partiesRoot: c.partiesRoot,
         expiresAt: c.expiresAt,
         expired: !!c.expiresAt && c.expiresAt.getTime() <= Date.now(),
         // Roles and whether each party signed: who the parties are is not public
-        parties: list.map((p) => ({ role: p.role, signed: sigs.some((s) => s.position === p.position) })),
+        parties: hidden ? [] : list.map((p) => ({ role: p.role, signed: sigs.some((s) => s.position === p.position) })),
+        partyCount: list.length,
         videoSessions: videoSessions.filter(Boolean).length,
         // The asset itself is not shown; only that the registry was consulted and that pages were acknowledged
         assetChecked: !!c.assetKey,

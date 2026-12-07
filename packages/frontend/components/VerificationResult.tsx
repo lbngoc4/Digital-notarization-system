@@ -17,7 +17,7 @@ export interface VerificationData {
   /** Sealed video session evidence */
   video?: { seconds: number };
   /** Multi-party case: the rules it ran under, its end of validity, and each role with whether it signed (no names) */
-  caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[]; officeSealValid?: boolean; timeStamp?: string | null; assetChecked?: boolean; pageCount?: number; pagesAcknowledged?: number };
+  caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[]; officeSealValid?: boolean; timeStamp?: string | null; assetChecked?: boolean; pageCount?: number; pagesAcknowledged?: number; sealed?: boolean; partyCount?: number; urgent?: boolean; channel?: string };
 }
 
 type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
@@ -71,14 +71,17 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
   const d = outcome.data;
   const ca = caName(d.notaryDid);
   const rows: [string, string][] = [
-    ['Document type', docTypeLabel(d.documentType)],
+    ['Document type', d.documentType === 'SEALED' ? 'Confidential (not shown)' : docTypeLabel(d.documentType)],
     ['Certificate number', d.certificateNumber || (d.tokenId ? `#${d.tokenId}` : '—')],
     ['Notarized on', d.timestamp ? new Date(d.timestamp * 1000).toLocaleString('en-US') : '—'],
     ['Notary', ca ? `Signed via ${ca}` : d.notaryDid ? 'Confirmed' : '—'],
-    ['Requested by', shortId(d.citizenDid) || '—'],
+    ...(d.citizenDid ? ([['Requested by', shortId(d.citizenDid)]] as [string, string | undefined][]).map(([a, b]) => [a, b ?? '—'] as [string, string]) : []),
     ...(d.caseInfo
       ? ([
-          ['Parties', d.caseInfo.parties.map((p) => `${p.role.replace(/_/g, ' ').toLowerCase()}: ${p.signed ? 'signed' : 'not signed'}`).join(' · ')],
+          d.caseInfo.sealed
+            ? ['Parties', `${d.caseInfo.partyCount ?? '?'} (not listed: this record is confidential)`]
+            : ['Parties', d.caseInfo.parties.map((p) => `${p.role.replace(/_/g, ' ').toLowerCase()}: ${p.signed ? 'signed' : 'not signed'}`).join(' · ')],
+          ...(d.caseInfo.urgent ? ([['Procedure', 'Urgent: valid for a limited time only']] as [string, string][]) : []),
           ...(d.caseInfo.assetChecked ? ([['Asset', 'Checked against the (simulated) land registry; locked while the case was open']] as [string, string][]) : []),
           ...(d.caseInfo.pageCount ? ([['Pages', `${d.caseInfo.pageCount} pages; acknowledged by ${d.caseInfo.pagesAcknowledged} of ${d.caseInfo.parties.length} parties`]] as [string, string][]) : []),
           ['Office seal', d.caseInfo.officeSealValid ? 'Notary office seal verified' : 'Not verified'],
@@ -90,7 +93,7 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
   ];
   const tech: [string, string | undefined][] = [
     ['Document fingerprint (SHA-256)', d.docHash],
-    ['Citizen identifier (DID)', d.citizenDid],
+    ...(d.citizenDid ? ([['Citizen identifier (DID)', d.citizenDid]] as [string, string | undefined][]) : []),
     ['Notary identifier (DID)', d.notaryDid],
     ['Blockchain block number', d.blockNumber],
   ];

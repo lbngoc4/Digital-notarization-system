@@ -229,10 +229,13 @@ export interface CaseView {
   /** The office seal and the time-stamp have been made */
   sealed?: boolean;
   assetRef?: string | null;
+  channel?: string;
+  urgent?: boolean;
+  needsWitness?: boolean;
   checks?: CaseCheck[];
   pageCount?: number;
   parties: CaseParty[];
-  profile?: { id: string; name: string; signing: 'SEQUENTIAL' | 'PARALLEL'; partySignatures: boolean; roles: { name: string; label: string; min: number; max: number }[] };
+  profile?: { id: string; name: string; signing: 'SEQUENTIAL' | 'PARALLEL'; partySignatures: boolean; roles: { name: string; label: string; min: number; max: number }[]; requiredAttestations?: string[]; sealedRecord?: boolean };
   room?: { position: number; role: string };
 }
 export interface CaseProfileInfo {
@@ -249,6 +252,12 @@ export interface CaseProfileInfo {
   /** Profiles about an asset: the case names it and the registry is consulted */
   assetRef?: { kind: string; label: string; ownerRoles: string[] };
   signPerPage?: boolean;
+  /** Channels the transaction may run in; the contract enforces it */
+  channels: ('IN_PERSON' | 'E_DIRECT' | 'E_REMOTE')[];
+  sealedRecord?: boolean;
+  requiredAttestations?: string[];
+  witnessRole?: string;
+  urgentValidityDays?: number;
 }
 
 /** A party's access to ONE case: the token and the party's own video room. */
@@ -275,6 +284,9 @@ export async function createCase(data: {
   docName: string;
   expiresAt?: string;
   assetRef?: string;
+  channel?: string;
+  urgent?: boolean;
+  needsWitness?: boolean;
   parties: { role: string; address: string }[];
   citizenDid: string;
   zkpProof: { proof: any; publicSignals: string[] };
@@ -340,6 +352,7 @@ export async function downloadSigningPhoto(caseId: string, position: number): Pr
 }
 export const runCaseChecks = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/checks`, {})).data as { ok: boolean; problem: string | null; checks: CaseCheck[] };
 export const rejectCase = async (caseId: string, reason: string) => (await backendApi.post(`/api/cases/${caseId}/reject`, { reason })).data as CaseView;
+export const attestCase = async (caseId: string, kind: string, passed: boolean, note?: string) => (await backendApi.post(`/api/cases/${caseId}/attest`, { kind, passed, note })).data as CaseView;
 export const sealCaseVideo = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/video-session`, {})).data;
 export const signCaseAsNotary = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/sign`, {})).data;
 export const mintCase = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/mint`, {})).data;

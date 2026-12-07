@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap, ServiceUnavailableException } from '@nestjs/common';
 import { BlockchainService, chainErrorMessage } from '../blockchain/blockchain.service';
-import { CASE_PROFILES, CaseProfile, profileHash, profileKey, roleKey } from './case-profile';
+import { CASE_PROFILES, CaseProfile, channelMask, profileHash, profileKey, roleKey } from './case-profile';
 
 /**
  * Keeps the profiles this backend knows in step with the ones registered on the contract. A profile is only
@@ -47,6 +47,8 @@ export class CaseProfilesService implements OnApplicationBootstrap {
           sequential: p.signing === 'SEQUENTIAL',
           partySignatures: p.partySignatures,
           maxValidity: p.maxValidityDays * 86400,
+          channels: channelMask(p.channels),
+          sealedRecord: !!p.sealedRecord,
         });
         this.logger.log(`Registered profile ${p.id}@${p.version} on-chain`);
         onChain = await this.chain.getProfile(key);
@@ -56,7 +58,9 @@ export class CaseProfilesService implements OnApplicationBootstrap {
         onChain.hash === profileHash(p) &&
         onChain.sequential === (p.signing === 'SEQUENTIAL') &&
         onChain.partySignatures === p.partySignatures &&
-        onChain.maxValidity === BigInt(p.maxValidityDays * 86400);
+        onChain.maxValidity === BigInt(p.maxValidityDays * 86400) &&
+        onChain.channels === channelMask(p.channels) &&
+        onChain.sealedRecord === !!p.sealedRecord;
       if (!same) {
         throw new ServiceUnavailableException(
           `The rules of ${p.id}@${p.version} on the chain differ from the configured ones: a changed profile needs a new version`,

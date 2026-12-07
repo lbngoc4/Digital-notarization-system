@@ -99,6 +99,8 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         bool sequential; // parties must sign in order (role order, then position)
         bool partySignatures; // every party must sign the document hash before the notary seals
         uint64 maxValidity; // longest allowed validity in seconds; 0 = no cap
+        uint8 channels; // allowed channels as a bit mask: 1 << channel (0 in person, 1 direct electronic, 2 remote)
+        bool sealedRecord; // the certificate token carries no type and no DID (a will)
         RoleRule[] roles;
     }
 
@@ -129,6 +131,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         bytes32 profileId;
         bytes32 profileHash;
         uint64 expiresAt; // 0 = does not expire
+        uint8 channel; // how the case is conducted; checked against the profile when the case is opened
         uint8 partyCount;
         uint8 joinedCount;
         uint8 signedCount;
@@ -186,6 +189,8 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
     error NotAllPartiesHaveJoined();
     error NotAllPartiesHaveSigned();
     error AssetAlreadyInUse();
+    error ChannelNotAllowed();
+    error BadChannels();
 
     modifier exists(uint256 requestId) {
         require(requests[requestId].id != 0, "Workflow: request does not exist");
@@ -227,13 +232,16 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         RoleRule[] calldata roles,
         bool sequential,
         bool partySignatures,
-        uint64 maxValidity
+        uint64 maxValidity,
+        uint8 channels,
+        bool sealedRecord
     ) external onlyRole(ADMIN_ROLE) {
         if (!(profileId != bytes32(0) && profileId != LEGACY_PROFILE)) revert BadProfileId();
         if (!(!_profiles[profileId].registered)) revert ProfileAlreadyRegistered();
         if (!(profileHash != bytes32(0))) revert EmptyProfileHash();
         if (!(bytes(name).length > 0 && bytes(name).length <= MAX_DOC_TYPE_LENGTH)) revert BadProfileName();
         if (!(roles.length > 0 && roles.length <= MAX_ROLES)) revert BadRoleCount();
+        if (!(channels != 0 && channels < 8)) revert BadChannels();
 
         Profile storage p = _profiles[profileId];
         p.name = name;
@@ -243,9 +251,11 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         p.sequential = sequential;
         p.partySignatures = partySignatures;
         p.maxValidity = maxValidity;
+        p.channels = channels;
+        p.sealedRecord = sealedRecord;
         for (uint256 i = 0; i < roles.length; i++) {
             if (!(roles[i].role != bytes32(0))) revert EmptyRole();
-            if (!(roles[i].min >= 1 && roles[i].max >= roles[i].min)) revert BadRoleBounds();
+            if (!(roles[i].max >= 1 && roles[i].max >= roles[i].min)) revert BadRoleBounds();
             for (uint256 j = 0; j < i; j++) if (!(roles[j].role != roles[i].role)) revert DuplicateRole();
             p.roles.push(roles[i]);
         }
@@ -311,6 +321,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
             profileId: LEGACY_PROFILE,
             profileHash: LEGACY_PROFILE_HASH,
             expiresAt: 0,
+            channel: 2,
             partyCount: 1,
             joinedCount: 1,
             signedCount: 0,
@@ -349,10 +360,12 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
     ///         them. The others join with `joinCase`.
     /// @param expiresAt 0, or the moment the certificate stops being valid (within the profile's cap)
     /// @param assetKey 0, or the hash of the identity of the asset the transaction is about: it is locked until revoked
+    /// @param channel 0 in person, 1 direct electronic, 2 remote: refused when the profile does not allow it (a will is never remote)
     function initiateCase(
         bytes32 profileId,
         bytes32 docHash,
         bytes32 assetKey,
+        uint8 channel,
         uint64 expiresAt,
         Invitee[] calldata invitees,
         string calldata openerDid,
@@ -361,6 +374,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         Profile storage profile = _profiles[profileId];
         if (!(profile.registered)) revert UnknownProfile();
         if (!(profile.active)) revert ProfileIsNotActive();
+        if (!(channel < 3 && (profile.channels >> channel) & 1 == 1)) revert ChannelNotAllowed();
         require(docHash != bytes32(0), "Workflow: empty document hash");
         require(bytes(openerDid).length > 0 && bytes(openerDid).length <= MAX_DID_LENGTH, "Workflow: bad DID length");
         require(activeRequestOf[docHash] == 0, "Workflow: document already has an active notarization");
@@ -403,6 +417,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
             profileId: profileId,
             profileHash: profile.hash,
             expiresAt: expiresAt,
+            channel: channel,
             partyCount: uint8(invitees.length),
             joinedCount: 1,
             signedCount: 0,
@@ -602,6 +617,8 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         req.ipfsCid = ipfsCid;
         if (info.profileId != LEGACY_PROFILE) info.partiesRoot = _partiesRoot(requestId);
 
+        // A sealed profile (a will) puts neither the DID nor the type on the token
+        bool hidden = _profiles[info.profileId].sealedRecord;
         // status, timestamp and block number are filled in by the SBT itself
         NotarizationSBT.NotarizationRecord memory record = NotarizationSBT.NotarizationRecord({
             docHash: req.docHash,
@@ -612,8 +629,8 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
             digitalTimestamp: 0,
             blockNumber: 0,
             status: NotarizationSBT.NotarizationStatus.ACTIVE,
-            citizenDid: req.citizenDid,
-            documentType: req.documentType
+            citizenDid: hidden ? "" : req.citizenDid,
+            documentType: hidden ? "SEALED" : req.documentType
         });
 
         uint256 tokenId = sbtContract.mint(req.citizenAddress, record);

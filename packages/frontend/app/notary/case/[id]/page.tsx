@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useRequireNotary } from '@/lib/useRequireNotary';
-import { CaseView, downloadCaseDocument, downloadSigningPhoto, getCase, getStoredNotary, mintCase, rejectCase, runCaseChecks, sealCaseVideo, signCaseAsNotary } from '@/lib/api';
+import { CaseView, attestCase, downloadCaseDocument, downloadSigningPhoto, getCase, getStoredNotary, mintCase, rejectCase, runCaseChecks, sealCaseVideo, signCaseAsNotary } from '@/lib/api';
 import { VideoCall } from '@/components/VideoCall';
 import { apiMessage, caseStateLabel, roleLabel, shortAddr } from '@/lib/caseLabels';
 import { AlertTriangle, CheckCircle2, Clock, Download, Loader2 } from 'lucide-react';
@@ -21,6 +21,8 @@ export default function NotaryCase() {
   const [refusing, setRefusing] = useState(false);
   const [checkBusy, setCheckBusy] = useState(false);
   const [checkNote, setCheckNote] = useState('');
+  const [noKind, setNoKind] = useState(''); // the statement the notary is about to refuse on
+  const [noReason, setNoReason] = useState('');
   const alive = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -73,6 +75,18 @@ export default function NotaryCase() {
       setError(apiMessage(e, 'The registry could not be asked.'));
     } finally {
       setCheckBusy(false);
+    }
+  };
+
+  const attest = async (kind: string, passed: boolean, note?: string) => {
+    setError('');
+    try {
+      await attestCase(id, kind, passed, note);
+      setNoKind('');
+      setNoReason('');
+      await refresh();
+    } catch (e) {
+      setError(apiMessage(e, 'The statement could not be recorded.'));
     }
   };
 
@@ -175,7 +189,7 @@ export default function NotaryCase() {
         <div className="glass-card rounded-xl p-5 space-y-3">
           <h2 className="font-bold">Asset: <span className="font-mono">{view.assetRef}</span></h2>
           <ul className="text-sm divide-y divide-border-default">
-            {(view.checks ?? []).slice(-8).map((c) => (
+            {(view.checks ?? []).filter((c) => c.kind.startsWith('ASSET_')).slice(-8).map((c) => (
               <li key={c.id} className="py-1.5 flex flex-wrap justify-between gap-2">
                 <span>{c.kind === 'ASSET_OWNER' ? 'Owners' : 'Registry'}: <strong className={c.result === 'CLEAR' ? 'text-status-success' : c.result === 'OWNER_UNVERIFIED' ? '' : 'text-status-error'}>{c.result.replace(/_/g, ' ').toLowerCase()}</strong></span>
                 <span className="text-xs text-text-secondary">{new Date(c.checkedAt).toLocaleString()} · {c.by}</span>
@@ -189,6 +203,38 @@ export default function NotaryCase() {
               {checkNote && <span className="text-sm">{checkNote}</span>}
             </div>
           )}
+        </div>
+      )}
+
+      {!!view?.profile?.requiredAttestations?.length && !view.rejected && (
+        <div className="glass-card rounded-xl p-5 space-y-3">
+          <h2 className="font-bold">Your statements before sealing</h2>
+          <p className="text-sm text-text-secondary">Speak to the person alone if you need to. You cannot seal until you have confirmed each point; if one is not satisfied, the case is refused with your reason.</p>
+          {view.profile.requiredAttestations.map((kind) => {
+            const done = (view.checks ?? []).some((c) => c.kind === kind && c.result === 'PASS');
+            const text = kind === 'CAPACITY' ? 'The person is of sound mind and understands what they are signing' : kind === 'FREE_WILL' ? 'The person acts freely: no pressure, threat or deceit' : kind;
+            return (
+              <div key={kind} className="border border-border-default rounded-lg p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm">{text}</span>
+                  {done ? (
+                    <span className="text-sm text-status-success flex items-center gap-1"><CheckCircle2 className="w-4 h-4" /> Confirmed</span>
+                  ) : view.state === 'NOTARIZED_MINTED' || view.state === 'SIGNED_CA' ? null : (
+                    <span className="flex gap-2">
+                      <button onClick={() => attest(kind, true)} className="btn-primary text-sm">Confirm</button>
+                      <button onClick={() => setNoKind(noKind === kind ? '' : kind)} className="btn-secondary text-sm">Not satisfied…</button>
+                    </span>
+                  )}
+                </div>
+                {noKind === kind && (
+                  <>
+                    <textarea value={noReason} onChange={(e) => setNoReason(e.target.value)} rows={2} maxLength={1000} className="input w-full" placeholder="What you saw or heard (at least 10 characters)" />
+                    <button disabled={noReason.trim().length < 10} onClick={() => attest(kind, false, noReason.trim())} className="btn-primary text-sm">Refuse the case and record this</button>
+                  </>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

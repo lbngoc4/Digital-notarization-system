@@ -227,7 +227,7 @@ async function main() {
   const dep = JSON.parse(fs.readFileSync(process.env.DEPLOYMENT_FILE || path.join(__dirname, '../../smart-contracts/deployments/localhost.json'), 'utf8'));
   const provider = new ethers.JsonRpcProvider(RPC);
   const wf = new ethers.Contract(dep.contracts.NotarizationWorkflow, [
-    'function caseInfo(uint256) view returns (bytes32 profileId, bytes32 profileHash, uint64 expiresAt, uint8 partyCount, uint8 joinedCount, uint8 signedCount, bool partySignaturesRequired, bytes32 partiesRoot)',
+    'function caseInfo(uint256) view returns (bytes32 profileId, bytes32 profileHash, uint64 expiresAt, uint8 channel, uint8 partyCount, uint8 joinedCount, uint8 signedCount, bool partySignaturesRequired, bytes32 partiesRoot)',
     'function isValid(uint256) view returns (bool)',
   ], provider);
   const sbt = new ethers.Contract(dep.contracts.NotarizationSBT, ['function ownerOf(uint256) view returns (address)', 'function locked(uint256) view returns (bool)'], provider);

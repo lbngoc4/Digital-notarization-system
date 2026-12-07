@@ -289,3 +289,31 @@ Mỗi giai đoạn **kết thúc ở trạng thái chạy được và có test*
 - Băm trang là băm **bản PDF một trang do server tạo lại** lúc lưu, nên bên thứ ba không tự tái tạo được từ tệp gốc nếu không dùng cùng thư viện; chứng cứ nằm ở chỗ chữ ký ví của từng bên cam kết đúng danh sách này.
 - **Ca còn mở** ở GĐ 2/3 trên chain sau khi bị từ chối bởi relayer không phải admin vẫn khóa tài liệu.
 - Giao diện mới chưa thử trên trình duyệt.
+
+---
+
+## 12. Kết quả GĐ 4 (di chúc)
+
+**Đã làm:** profile `WILL@1` (người lập di chúc 1 người, người làm chứng 0–2 người, ký nối tiếp, kênh `IN_PERSON`/`E_DIRECT`, bản ghi kín) và các cơ chế đi kèm.
+
+| Mục | Cách làm |
+|---|---|
+| Kênh chặn on-chain (S2) | Hợp đồng: profile đăng ký thêm mặt nạ kênh (`channels`), `initiateCase` nhận `channel` (0 trực tiếp, 1 điện tử tại văn phòng, 2 từ xa) và **revert `ChannelNotAllowed`** nếu profile không cho; kênh được lưu trong `caseInfo`. Kiểm tra làm **trước** mọi thứ khác nên gọi thẳng hợp đồng bằng bằng chứng rỗng vẫn bị chặn (E2E kiểm đúng điều này). Backend cũng báo lỗi sớm (400). Sổ bán BĐS cũng bị chặn từ xa theo cùng cơ chế. |
+| Vai tùy chọn | Hợp đồng nay cho vai có `min = 0` (chỉ cần `max ≥ 1`): người làm chứng có thể có hoặc không. Test cũ "min = 0 bị từ chối" đổi thành "max = 0 bị từ chối". |
+| Nhân chứng | Người mở ca tích "cần người làm chứng" (`needsWitness`): backend từ chối nếu không có chỗ `WITNESS`. Người làm chứng vào ca bằng chứng minh tuổi như mọi bên, ký **sau** người lập di chúc (ký nối tiếp, hợp đồng ép thứ tự). |
+| Hạn 3 tháng (S8) | Cờ `urgent` (người lập di chúc nguy kịch): hạn hiệu lực cố định 90 ngày (`urgentValidityDays`), ghi on-chain bằng `expiresAt`; không cho kèm ngày hết hạn riêng; profile không có thủ tục khẩn thì từ chối. Di chúc thường không có hạn. |
+| Công chứng viên xác nhận (từ chối khi nghi cưỡng ép) | `POST /cases/:id/attest` với `CAPACITY` (minh mẫn) và `FREE_WILL` (tự nguyện). **Không ký được nếu thiếu một trong hai.** Trả lời "không" **từ chối ca** kèm lý do bắt buộc (≥ 10 ký tự), giải phóng khóa như `reject`. Lưu ở `case_checks` (nguồn `NOTARY`). Sau khi đã ký thì không ghi thêm được. |
+| Bản ghi kín (S11) | Profile `sealedRecord`: hợp đồng ghi vào SBT `documentType = "SEALED"` và `citizenDid = ""`; trang xác minh công khai không trả loại giao dịch, DID, vị trí tài liệu, danh sách bên, mã profile, video; chỉ trả số bên, hạn, kênh, cờ khẩn. Chứng thực chữ ký, dấu tổ chức, dấu thời gian vẫn kiểm đủ. |
+| Giao diện | Form mở ca: chọn kênh (theo profile), ô khẩn, ô cần người làm chứng; trang công chứng viên: bảng "xác nhận trước khi ký" với nút Xác nhận / Không đạt (mở ô nhập lý do); trang xác minh hiện "Confidential" cho di chúc. |
+
+**Kiểm thử:** hardhat 57 (thêm 3: kênh, vai tùy chọn, SBT kín); backend jest 206 (thêm 8); E2E thêm `e2e-will.ts` (kênh từ xa bị chặn cả ở backend lẫn hợp đồng, thiếu người làm chứng bị từ chối, nhân chứng ký trước bị từ chối, ký thiếu xác nhận bị từ chối, xác minh và `tokenURI` không lộ loại/DID, "không tự nguyện" từ chối ca và mở lại được); `next build` qua. Hợp đồng 23 932 byte (giới hạn 24 576).
+
+**Lệch kế hoạch / hạn chế:**
+- **Kênh do người mở ca khai** (mặc định `E_DIRECT` khi không gửi): hợp đồng ép khớp với profile, nhưng **không ai chứng minh** buổi làm việc có thật diễn ra ở kênh đó. Muốn kiểm thật cần nguồn tin cậy (ví dụ công chứng viên xác nhận kênh khi niêm phong video).
+- **"Kín" chỉ ở mức token và trang xác minh.** Chuỗi công khai vẫn lộ: `profileId` (nên người ngoài suy ra được đó là di chúc), ví của các bên và `docHash`, sự kiện `RequestInitiated` có DID người mở. Che hoàn toàn cần khóa theo cam kết, ngoài phạm vi.
+- **Xác nhận của công chứng viên là bản ghi trong CSDL**, chưa ký riêng và chưa đưa lên chain; bằng chứng duy nhất đến bên thứ ba là việc ca đã được ký.
+- **Nhân chứng:** chỉ kiểm tra có chỗ ngồi và có tham gia. **Chưa kiểm tra** người làm chứng không phải người thừa kế/có quyền lợi (cần dữ liệu quan hệ), và chưa kiểm tuổi/năng lực riêng ngoài chứng minh tuổi 18.
+- `needsWitness` do người mở ca khai; công chứng viên không thể bắt buộc thêm sau khi mở ca (có thể từ chối ca).
+- **Hạn 3 tháng của ca nguy cấp** theo kế hoạch/V2, **chưa đối chiếu lại văn bản luật** ở bước này; thời hạn lưu trữ di chúc **[Chưa có]** trong nguồn đã dùng (`retentionYears: 0` nghĩa là chưa xác định).
+- **Đổi chữ ký** `registerProfile` và `initiateCase` (và dạng của `caseInfo`): hợp đồng đã triển khai phải triển khai lại; profile POA và sale cần đăng ký lại (E2E tự làm).
+- Giao diện mới chưa thử trên trình duyệt.

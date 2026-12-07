@@ -5,6 +5,8 @@ import {
   IsArray,
   IsDefined,
   IsEthereumAddress,
+  IsBoolean,
+  IsIn,
   IsISO8601,
   IsObject,
   IsOptional,
@@ -74,6 +76,21 @@ export class CreateCaseDto extends PartyEvidenceDto {
   @MaxLength(60)
   assetRef?: string;
 
+  /** How the case is conducted; the profile decides which channels are allowed (default: direct electronic) */
+  @IsOptional()
+  @IsIn(['IN_PERSON', 'E_DIRECT', 'E_REMOTE'])
+  channel?: 'IN_PERSON' | 'E_DIRECT' | 'E_REMOTE';
+
+  /** Urgent case: the certificate is valid only for the profile's urgent period (a will of someone in danger of death) */
+  @IsOptional()
+  @IsBoolean()
+  urgent?: boolean;
+
+  /** A witness must take part (the testator cannot read or sign) */
+  @IsOptional()
+  @IsBoolean()
+  needsWitness?: boolean;
+
   /** Optional end of validity (ISO-8601), within the profile's cap */
   @IsOptional()
   @IsISO8601()
@@ -103,6 +120,22 @@ export class PartySignatureDto {
   @IsString()
   @Matches(/^0x[0-9a-fA-F]{130}$/, { message: 'pagesSignature must be a 65-byte hex signature' })
   pagesSignature?: string;
+}
+
+export class AttestDto {
+  /** What the notary states: CAPACITY or FREE_WILL (the profile lists the ones it requires) */
+  @IsString()
+  @Matches(/^[A-Z_]{3,30}$/)
+  kind: string;
+
+  /** false refuses the case (the reason is then required) */
+  @IsBoolean()
+  passed: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
 }
 
 export class RejectCaseDto {
