@@ -68,6 +68,12 @@ export class CreateCaseDto extends PartyEvidenceDto {
   @MaxLength(255)
   docName: string;
 
+  /** The asset the transaction is about (profiles that have one): a plot or certificate number */
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  assetRef?: string;
+
   /** Optional end of validity (ISO-8601), within the profile's cap */
   @IsOptional()
   @IsISO8601()
@@ -91,6 +97,12 @@ export class PartySignatureDto {
   @IsString()
   @Matches(/^0x[0-9a-fA-F]{130}$/, { message: 'signature must be a 65-byte hex signature' })
   signature: string;
+
+  /** Signature over the list of page hashes: required by profiles that sign page by page */
+  @IsOptional()
+  @IsString()
+  @Matches(/^0x[0-9a-fA-F]{130}$/, { message: 'pagesSignature must be a 65-byte hex signature' })
+  pagesSignature?: string;
 }
 
 export class RejectCaseDto {

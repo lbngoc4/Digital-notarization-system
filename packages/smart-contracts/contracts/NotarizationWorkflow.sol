@@ -69,6 +69,11 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
     mapping(uint256 => NotarizationRequest) public requests;
     /// @notice The active (non-revoked) request for a document hash, or 0 if none
     mapping(bytes32 => uint256) public activeRequestOf;
+    /// @notice The active request on an asset (hash of its identity, e.g. a land plot), or 0. One asset, one notarization at a time,
+    ///         whatever the document hash is. Freed when the request is revoked.
+    mapping(bytes32 => uint256) public activeRequestOfAsset;
+    /// @notice The asset a request locked (zero = none)
+    mapping(uint256 => bytes32) public assetOfRequest;
 
     // ---- profiles and parties -----------------------------------------------------------------
 
@@ -180,6 +185,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
     error SignatureIsNotFromThisParty();
     error NotAllPartiesHaveJoined();
     error NotAllPartiesHaveSigned();
+    error AssetAlreadyInUse();
 
     modifier exists(uint256 requestId) {
         require(requests[requestId].id != 0, "Workflow: request does not exist");
@@ -342,9 +348,11 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
     ///         seat), and the first invitee is the opener: their proof is checked now and the SBT is minted to
     ///         them. The others join with `joinCase`.
     /// @param expiresAt 0, or the moment the certificate stops being valid (within the profile's cap)
+    /// @param assetKey 0, or the hash of the identity of the asset the transaction is about: it is locked until revoked
     function initiateCase(
         bytes32 profileId,
         bytes32 docHash,
+        bytes32 assetKey,
         uint64 expiresAt,
         Invitee[] calldata invitees,
         string calldata openerDid,
@@ -366,6 +374,11 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         _requestCounter += 1;
         uint256 requestId = _requestCounter;
         activeRequestOf[docHash] = requestId;
+        if (assetKey != bytes32(0)) {
+            if (!(activeRequestOfAsset[assetKey] == 0)) revert AssetAlreadyInUse();
+            activeRequestOfAsset[assetKey] = requestId;
+            assetOfRequest[requestId] = assetKey;
+        }
         _seatParties(requestId, profile, invitees);
 
         NotarizationRequest storage req = requests[requestId];
@@ -621,6 +634,8 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         req.state = WorkflowState.REVOKED;
         req.updatedAt = block.timestamp;
         if (activeRequestOf[req.docHash] == requestId) activeRequestOf[req.docHash] = 0;
+        bytes32 asset = assetOfRequest[requestId];
+        if (asset != bytes32(0) && activeRequestOfAsset[asset] == requestId) activeRequestOfAsset[asset] = 0;
 
         if (req.sbtTokenId > 0) {
             sbtContract.revoke(req.sbtTokenId, reason);

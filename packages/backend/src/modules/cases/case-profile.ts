@@ -38,6 +38,16 @@ export interface CaseProfile {
   /** Declared here and enforced from phase 4 (channel rules); part of the hash already so it cannot change silently */
   channels: Channel[];
   requiredDocuments: string[];
+  /**
+   * The asset the transaction is about (a land plot, a flat). When present the case must name it, the asset is
+   * locked on-chain for as long as the case is open (one asset, one notarization at a time, whatever the document),
+   * and the registry is consulted (status, restraint, mortgage, owners).
+   */
+  assetRef?: { kind: string; label: string; /** roles that must be recorded owners of the asset */ ownerRoles: string[] };
+  /** Outside checks the notary's step relies on (simulated sources, see AssetRegistryService) */
+  externalChecks?: string[];
+  /** Every party acknowledges each page of the document (a signature over the list of page hashes) */
+  signPerPage?: boolean;
   /** Years the record must be kept (informative: storage policy is not enforced yet) */
   retentionYears: number;
 }
@@ -59,6 +69,26 @@ export const CASE_PROFILES: CaseProfile[] = [
     channels: ['IN_PERSON', 'E_DIRECT', 'E_REMOTE'],
     requiredDocuments: ['Giấy tờ tùy thân của các bên', 'Giấy tờ chứng minh quyền của bên ủy quyền đối với nội dung ủy quyền'],
     retentionYears: 10,
+  },
+  {
+    id: 'REAL_ESTATE_SALE',
+    version: 1,
+    name: 'REAL_ESTATE_SALE',
+    description: 'Hợp đồng mua bán bất động sản: bên bán (một hoặc hai người, ví dụ vợ chồng cùng đứng tên) và bên mua (một hoặc hai người); mọi bên ký từng trang.',
+    legalBasis: ['Luật Công chứng 2024, Điều 42 (hồ sơ, từ chối), Điều 44 (niêm yết/ngăn chặn), Điều 66 (hợp đồng, giao dịch về bất động sản)', 'NĐ 104/2025/NĐ-CP, Điều 46, 52'],
+    roles: [
+      { name: 'SELLER', label: 'Bên bán', min: 1, max: 2 },
+      { name: 'BUYER', label: 'Bên mua', min: 1, max: 2 },
+    ],
+    signing: 'PARALLEL',
+    partySignatures: true,
+    maxValidityDays: 0,
+    channels: ['IN_PERSON', 'E_DIRECT'],
+    requiredDocuments: ['Giấy tờ tùy thân của các bên', 'Giấy chứng nhận quyền sử dụng đất, quyền sở hữu nhà ở và tài sản khác gắn liền với đất', 'Giấy tờ về tình trạng hôn nhân khi tài sản là tài sản chung của vợ chồng'],
+    assetRef: { kind: 'LAND', label: 'Số thửa / số giấy chứng nhận', ownerRoles: ['SELLER'] },
+    externalChecks: ['ASSET_REGISTRY'],
+    signPerPage: true,
+    retentionYears: 30,
   },
 ];
 

@@ -54,6 +54,9 @@ export default function VerifyPortal() {
                 profileId: res.case.profileId,
                 expiresAt: res.case.expiresAt,
                 parties: res.case.parties || [],
+                assetChecked: !!res.case.assetChecked,
+                pageCount: res.case.pageCount,
+                pagesAcknowledged: res.case.pagesAcknowledged,
                 officeSealValid: !!res.caValidation?.orgSeal?.valid,
                 timeStamp: res.caValidation?.timestamp?.valid ? res.caValidation.timestamp.genTime : null,
               }

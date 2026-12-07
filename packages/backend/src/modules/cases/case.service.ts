@@ -9,10 +9,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes } from 'crypto';
-import { verifyTypedData } from 'ethers';
+import { id as keccakId, verifyTypedData } from 'ethers';
 import { Repository } from 'typeorm';
 import { WorkflowState } from '../../entities/notarization-request.entity';
-import { CaseEntity, CaseEventEntity, CaseEvidenceEntity, CasePartyEntity, CaseSignatureEntity, PartyStatus } from '../../entities/case.entity';
+import { CaseCheckEntity, CaseEntity, CaseEventEntity, CaseEvidenceEntity, CasePartyEntity, CaseSignatureEntity, PartyStatus } from '../../entities/case.entity';
 import { BlockchainService, chainErrorMessage } from '../blockchain/blockchain.service';
 import { SessionService } from '../session/session.service';
 import { CaEnvelope, OrgSealEnvelope, OrgSealPayload, PKIService, SignedPayload, TimestampToken, sha256Hex } from '../pki/pki.service';
@@ -25,6 +25,8 @@ import { CERTIFICATE_NUMBER_RE } from '../notarization/notarization.service';
 import { CreateCaseDto, JoinCaseDto, PartyEvidenceDto } from './dto/case.dto';
 import { CaseProfile, checkParties, findProfile, partiesRoot, profileHash, profileKey, roleKey } from './case-profile';
 import { CaseProfilesService } from './case-profiles.service';
+import { AssetRegistryService } from './asset-registry.service';
+import { pageHashesOf } from './case-pages';
 
 /** Who is asking. A citizen holds a token for ONE case (as one party); a notary may see all. */
 export type Actor = { notary?: { id: string }; citizen?: CitizenClaims };
@@ -39,6 +41,18 @@ const PARTY_SIGN_TYPES = {
   ],
 };
 
+/** What a party signs to acknowledge every page: the list of page hashes (profiles that sign page by page) */
+const PAGES_TYPES = {
+  PagesAck: [
+    { name: 'requestId', type: 'uint256' },
+    { name: 'partyIndex', type: 'uint256' },
+    { name: 'docHash', type: 'bytes32' },
+    { name: 'pageHashes', type: 'bytes32[]' },
+  ],
+};
+const ASSET_REF_RE = /^[A-Z0-9][A-Z0-9\-\/.]{3,39}$/;
+
+type CheckRow = { kind: string; result: string; detail: Record<string, unknown> };
 const PHOTO = 'SIGNING_PHOTO';
 const MAX_PHOTO = 3 * 1024 * 1024;
 const OPEN_FOR_DOCUMENT = [WorkflowState.INITIATED, WorkflowState.VIDEO_VERIFIED];
@@ -62,6 +76,8 @@ export class CaseService {
     private storage: StorageService,
     private profiles: CaseProfilesService,
     @InjectRepository(CaseEvidenceEntity) private evidence: Repository<CaseEvidenceEntity>,
+    private registry: AssetRegistryService,
+    @InjectRepository(CaseCheckEntity) private checks: Repository<CaseCheckEntity>,
   ) {}
 
   // ---- helpers --------------------------------------------------------------------------------
@@ -108,6 +124,7 @@ export class CaseService {
     } catch (err: any) {
       this.logger.error(`On-chain ${what} failed: ${err.message}`);
       const reason = chainErrorMessage(err);
+      if (/asset already in use/.test(reason)) throw new ConflictException('This asset already has an active notarization');
       if (/already has an active notarization/.test(reason)) throw new ConflictException('This document already has an active notarization request');
       throw new BadRequestException(`On-chain ${what} failed: ${reason}`);
     }
@@ -144,6 +161,8 @@ export class CaseService {
     const photos = new Set((await this.evidence.find({ where: { caseId: c.id } })).map((e) => e.position));
     return {
       ...c,
+      checks: await this.checks.find({ where: { caseId: c.id } }),
+      pageCount: c.pageHashes ? (JSON.parse(c.pageHashes) as string[]).length : 0,
       rejected: !!c.rejectedAt,
       sealed: !!(c.orgSeal && c.timestampToken),
       profile: profile && { id: profile.id, version: profile.version, name: profile.name, signing: profile.signing, partySignatures: profile.partySignatures, roles: profile.roles },
@@ -174,6 +193,83 @@ export class CaseService {
     return this.profiles.list().map((p) => ({ ...p, hash: profileHash(p), key: profileKey(p) }));
   }
 
+  // ---- the asset and the outside checks (simulated registry) ---------------------------------------
+
+  private assetOf(profile: CaseProfile, ref?: string): { text: string; ref: string; key: string } | null {
+    if (!profile.assetRef) {
+      if (ref) throw new BadRequestException(`${profile.name} is not about a particular asset`);
+      return null;
+    }
+    const normalized = String(ref ?? '').trim().toUpperCase();
+    if (!ASSET_REF_RE.test(normalized)) throw new BadRequestException(`Give the asset (${profile.assetRef.label}) in letters, digits, - / . (4 to 40 characters)`);
+    const text = `${profile.assetRef.kind}:${normalized}`;
+    return { text, ref: normalized, key: keccakId(text) };
+  }
+
+  /**
+   * Ask the (simulated) registry about the asset and about its owners. `complete`: every party has joined, so
+   * every recorded owner must be one of the sellers (a co-owner spouse cannot be left out). Returns the rows to
+   * keep and the first thing that blocks the notarization, if any.
+   */
+  private checkAsset(profile: CaseProfile, assetText: string, parties: { role: string; did: string | null }[], complete: boolean): { rows: CheckRow[]; problem?: string } {
+    const look = this.registry.lookup(assetText);
+    const rows: CheckRow[] = [];
+    if (!look.found || !look.record) {
+      rows.push({ kind: 'ASSET_REGISTRY', result: 'NOT_FOUND', detail: { asset: assetText } });
+      return { rows, problem: 'This asset is not in the land registry' };
+    }
+    const rec = look.record;
+    rows.push({ kind: 'ASSET_REGISTRY', result: rec.status, detail: { asset: assetText, description: rec.description, note: rec.note ?? null } });
+    if (rec.status === 'RESTRAINED') return { rows, problem: `This asset is restrained and cannot be notarized${rec.note ? ': ' + rec.note : ''}` };
+    if (rec.status === 'MORTGAGED') return { rows, problem: `This asset is mortgaged and cannot be sold without the release of the mortgage${rec.note ? ': ' + rec.note : ''}` };
+
+    const ownerRoles = profile.assetRef?.ownerRoles ?? [];
+    const owners = parties.filter((p) => ownerRoles.includes(p.role) && p.did);
+    if (rec.ownerDids.length === 0) {
+      rows.push({ kind: 'ASSET_OWNER', result: 'OWNER_UNVERIFIED', detail: { reason: 'the simulated registry records no owner for this asset' } });
+      return { rows };
+    }
+    for (const o of owners) {
+      if (!rec.ownerDids.includes(o.did!)) {
+        rows.push({ kind: 'ASSET_OWNER', result: 'OWNER_MISMATCH', detail: { role: o.role } });
+        return { rows, problem: 'A seller is not a recorded owner of this asset' };
+      }
+    }
+    if (complete) {
+      const missing = rec.ownerDids.filter((d) => !owners.some((o) => o.did === d));
+      if (missing.length) {
+        rows.push({ kind: 'ASSET_OWNER', result: 'OWNER_MISSING', detail: { missing: missing.length } });
+        return { rows, problem: `${missing.length} recorded owner(s) of this asset are not among the sellers: all co-owners must take part` };
+      }
+    }
+    rows.push({ kind: 'ASSET_OWNER', result: 'CLEAR', detail: { owners: owners.length } });
+    return { rows };
+  }
+
+  private async keepChecks(caseId: string, rows: CheckRow[], by: string) {
+    for (const r of rows) {
+      await this.checks.save(this.checks.create({ caseId, kind: r.kind, source: 'SIMULATED_REGISTRY', result: r.result, detail: JSON.stringify(r.detail), by }));
+    }
+  }
+
+  /** The notary asks the registry again (the state of an asset can change while a case is open). */
+  async runChecks(id: string, notary: { id: string }) {
+    const c = await this.loadOpen(id);
+    const profile = this.profileOf(c);
+    if (!profile.assetRef || !c.assetRef) throw new BadRequestException('This kind of transaction has no asset to check');
+    const list = await this.partiesOf(c.id);
+    const out = this.checkAsset(profile, `${profile.assetRef.kind}:${c.assetRef}`, list, list.every((p) => p.status === PartyStatus.JOINED));
+    await this.keepChecks(c.id, out.rows, `notary:${notary.id}`);
+    await this.log(c.id, `notary:${notary.id}`, 'CHECKS_RUN', { ok: !out.problem, problem: out.problem ?? null });
+    return { ok: !out.problem, problem: out.problem ?? null, checks: await this.checks.find({ where: { caseId: c.id } }) };
+  }
+
+  async checksOf(id: string, actor: Actor) {
+    const c = await this.load(id);
+    this.assertCanRead(c, actor);
+    return this.checks.find({ where: { caseId: id } });
+  }
+
   async createCase(dto: CreateCaseDto) {
     const profile = findProfile(dto.profileId);
     if (!profile) throw new NotFoundException(`Unknown transaction type ${dto.profileId}`);
@@ -197,11 +293,23 @@ export class CaseService {
     const dup = await this.cases.findOne({ where: { docHash: dto.docHash } });
     if (dup && dup.state !== WorkflowState.REVOKED) throw new ConflictException('This document already has an active notarization request');
 
+    // The asset: named, looked up, and not already under another notarization (whatever that document is)
+    const asset = this.assetOf(profile, dto.assetRef);
+    let openingChecks: CheckRow[] = [];
+    if (asset) {
+      const sameAsset = await this.cases.find({ where: { assetKey: asset.key } });
+      if (sameAsset.some((x) => x.state !== WorkflowState.REVOKED && !x.rejectedAt)) throw new ConflictException('This asset already has an active notarization');
+      const out = this.checkAsset(profile, asset.text, [{ role: dto.parties[0].role, did: dto.citizenDid }], false);
+      if (out.problem) throw new BadRequestException(out.problem);
+      openingChecks = out.rows;
+    }
+
     const proof = await this.zkp.toSolidity(dto.zkpProof);
     const { requestId } = await this.onChain('open', () =>
       this.chain.initiateCase({
         profileId: profileKey(profile),
         docHash: dto.docHash,
+        assetKey: asset?.key,
         expiresAt: expiresAt ? Math.floor(expiresAt.getTime() / 1000) : 0,
         invitees: dto.parties.map((p) => ({ wallet: p.address, role: roleKey(p.role) })),
         openerDid: dto.citizenDid,
@@ -219,6 +327,8 @@ export class CaseService {
         docName: dto.docName,
         state: WorkflowState.INITIATED,
         expiresAt,
+        assetRef: asset?.ref ?? null,
+        assetKey: asset?.key ?? null,
       }),
     );
     const rows: CasePartyEntity[] = [];
@@ -242,6 +352,7 @@ export class CaseService {
         ),
       );
     }
+    await this.keepChecks(saved.id, openingChecks, `party:${rows[0].address}`);
     await this.log(saved.id, `party:${rows[0].address}`, 'CASE_OPENED', { profile: `${profile.id}@${profile.version}`, parties: rows.length, onChainId: requestId });
     const me = { citizen: { requestId: saved.id, address: rows[0].address, roomId: rows[0].videoRoomId } };
     return { ...(await this.view(saved, me)), citizenToken: this.tokenFor(saved, rows[0]) };
@@ -277,6 +388,11 @@ export class CaseService {
     const signals = await this.verifyPerson(dto, seat.address, profile, c.docHash);
     if (list.some((p) => p.commitment && p.commitment === signals[4])) {
       throw new BadRequestException('The same person cannot take two seats of one case');
+    }
+    if (profile.assetRef && c.assetRef) {
+      const out = this.checkAsset(profile, `${profile.assetRef.kind}:${c.assetRef}`, [{ role: seat.role, did: dto.citizenDid }], false);
+      await this.keepChecks(c.id, out.rows, `party:${seat.address}`);
+      if (out.problem) throw new BadRequestException(out.problem);
     }
     const proof = await this.zkp.toSolidity(dto.zkpProof);
     await this.onChain('join', () => this.chain.joinCase(c.onChainId, seat.address, dto.citizenDid, proof));
@@ -333,6 +449,11 @@ export class CaseService {
     return { domain, types: PARTY_SIGN_TYPES, message: { requestId: c.onChainId, partyIndex: position, docHash: c.docHash, profileHash: c.profileHash } };
   }
 
+  private async pagesMessage(c: CaseEntity, position: number, pages: string[]) {
+    const domain = await this.chain.getSigningDomain();
+    return { domain, types: PAGES_TYPES, message: { requestId: c.onChainId, partyIndex: position, docHash: c.docHash, pageHashes: pages } };
+  }
+
   /** The exact EIP-712 message this party signs, and whether it is their turn. */
   async signingInfo(id: string, actor: Actor) {
     const c = await this.load(id);
@@ -346,10 +467,15 @@ export class CaseService {
     const yourTurn = open && !alreadySigned && (profile.signing === 'PARALLEL' || sigs.length === me.position);
     this.assertChain();
     const photoTaken = !!(await this.evidence.findOne({ where: { caseId: c.id, position: me.position, kind: PHOTO } }));
-    return { position: me.position, role: me.role, open, alreadySigned, yourTurn, photoTaken, typedData: await this.signingMessage(c, me.position) };
+    const pages = profile.signPerPage && c.pageHashes ? (JSON.parse(c.pageHashes) as string[]) : null;
+    return {
+      position: me.position, role: me.role, open, alreadySigned, yourTurn, photoTaken,
+      typedData: await this.signingMessage(c, me.position),
+      ...(pages ? { pages: { count: pages.length, hashes: pages }, pagesTypedData: await this.pagesMessage(c, me.position, pages) } : {}),
+    };
   }
 
-  async submitPartySignature(id: string, signature: string, actor: Actor) {
+  async submitPartySignature(id: string, signature: string, actor: Actor, pagesSignature?: string) {
     const c = await this.loadOpen(id);
     this.assertCanRead(c, actor);
     const profile = this.profileOf(c);
@@ -368,6 +494,19 @@ export class CaseService {
     }
     this.assertChain();
 
+    if (profile.signPerPage) {
+      const pages: string[] = c.pageHashes ? JSON.parse(c.pageHashes) : [];
+      if (!pagesSignature) throw new BadRequestException('Acknowledge every page of the document: sign the list of pages as well');
+      const pm = await this.pagesMessage(c, me.position, pages);
+      let who: string;
+      try {
+        who = verifyTypedData(pm.domain, pm.types, pm.message, pagesSignature);
+      } catch {
+        throw new BadRequestException('Invalid page acknowledgement');
+      }
+      if (who.toLowerCase() !== me.address) throw new BadRequestException('The page acknowledgement is not from your wallet');
+    }
+
     const { domain, types, message } = await this.signingMessage(c, me.position);
     let signer: string;
     try {
@@ -378,7 +517,7 @@ export class CaseService {
     if (signer.toLowerCase() !== me.address) throw new BadRequestException('The signature is not from your wallet');
 
     await this.onChain('party signature', () => this.chain.submitPartySignature(c.onChainId, me.position, signature));
-    await this.signatures.save(this.signatures.create({ caseId: c.id, position: me.position, address: me.address, docHash: c.docHash, signature }));
+    await this.signatures.save(this.signatures.create({ caseId: c.id, position: me.position, address: me.address, docHash: c.docHash, signature, pagesSignature: pagesSignature ?? null }));
     await this.log(c.id, `party:${me.address}`, 'PARTY_SIGNED', { position: me.position, role: me.role });
     return this.view(c, actor);
   }
@@ -444,8 +583,19 @@ export class CaseService {
     if (text.length < 10) throw new BadRequestException('Give the reason for refusing (at least 10 characters)');
     c.rejectedAt = new Date();
     c.rejectReason = text.slice(0, 1000);
+    // Free the document and asset locks on-chain when the relayer may (it needs the admin role); otherwise they stay until an admin revokes
+    let released = false;
+    try {
+      if (c.onChainId && this.chain.isConnected && (await this.chain.relayerIsAdmin())) {
+        await this.chain.revokeRequest(c.onChainId, `Refused by the notary: ${c.rejectReason}`.slice(0, 200));
+        c.state = WorkflowState.REVOKED;
+        released = true;
+      }
+    } catch (err: any) {
+      this.logger.warn(`Could not free the on-chain locks of case ${c.id}: ${err.message}`);
+    }
     await this.cases.save(c);
-    await this.log(c.id, `notary:${notary.id}`, 'REJECTED', { reason: c.rejectReason });
+    await this.log(c.id, `notary:${notary.id}`, 'REJECTED', { reason: c.rejectReason, locksReleased: released });
     return this.view(c, { notary });
   }
 
@@ -462,6 +612,15 @@ export class CaseService {
     }
     if (!c.ipfsCid) throw new BadRequestException('The document has not been uploaded yet');
     this.assertChain();
+    if (profile.assetRef && c.assetRef) {
+      // The state of the asset can change while the case is open (a restraint may arrive): ask again before sealing
+      const out = this.checkAsset(profile, `${profile.assetRef.kind}:${c.assetRef}`, list, true);
+      await this.keepChecks(c.id, out.rows, `notary:${notary.id}`);
+      if (out.problem) {
+        await this.log(c.id, `notary:${notary.id}`, 'CHECKS_BLOCKED_SEAL', { problem: out.problem });
+        throw new BadRequestException(out.problem);
+      }
+    }
 
     const caProvider = await this.pki.caOfNotary(notary.id);
     if (!caProvider) throw new BadRequestException('No certificate for this notary');
@@ -607,7 +766,16 @@ export class CaseService {
     if (!file?.buffer?.length) throw new BadRequestException('No file provided');
     const hash = '0x' + createHash('sha256').update(file.buffer).digest('hex');
     if (hash !== c.docHash) throw new BadRequestException('This file is not the document the case was created for (hash mismatch)');
+    let pages: string[] | null = null;
+    if (this.profileOf(c).signPerPage) {
+      try {
+        pages = await pageHashesOf(file.buffer);
+      } catch (e: any) {
+        throw new BadRequestException(e.message?.startsWith('A document') ? e.message : 'The document could not be read page by page: send a valid PDF or an image');
+      }
+    }
     const stored = await this.storage.put(file.buffer, `case:${c.id}`);
+    c.pageHashes = pages ? JSON.stringify(pages) : null;
     c.ipfsCid = stored.cid;
     c.docSize = file.buffer.length;
     c.docBackend = stored.backend;
@@ -781,6 +949,10 @@ export class CaseService {
         // Roles and whether each party signed: who the parties are is not public
         parties: list.map((p) => ({ role: p.role, signed: sigs.some((s) => s.position === p.position) })),
         videoSessions: videoSessions.filter(Boolean).length,
+        // The asset itself is not shown; only that the registry was consulted and that pages were acknowledged
+        assetChecked: !!c.assetKey,
+        pageCount: c.pageHashes ? (JSON.parse(c.pageHashes) as string[]).length : 0,
+        pagesAcknowledged: sigs.filter((x) => !!x.pagesSignature).length,
       },
     };
   }

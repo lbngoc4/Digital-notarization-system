@@ -19,6 +19,7 @@ import { apiMessage } from '@/lib/caseLabels';
 import { AlertCircle, FileText, Loader2, Upload, Wallet } from 'lucide-react';
 
 const MAX_SIZE = 10 * 1024 * 1024;
+const addresses_dup = (list: string[]) => new Set(list).size !== list.length;
 const VALIDITY = [
   { label: 'No end date', days: 0 },
   { label: '30 days', days: 30 },
@@ -39,7 +40,8 @@ export default function NewCase() {
   const [profileId, setProfileId] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [docHash, setDocHash] = useState('');
-  const [others, setOthers] = useState<Record<string, string>>({}); // role name -> wallet address
+  const [seatsBy, setSeatsBy] = useState<Record<string, string[]>>({}); // role name -> wallet addresses of the OTHER seats
+  const [assetRef, setAssetRef] = useState('');
   const [days, setDays] = useState(0);
   const [step, setStep] = useState(1);
   const [proof, setProof] = useState<ZKProofResult | null>(null);
@@ -60,10 +62,21 @@ export default function NewCase() {
   }, []);
 
   const profile = profiles.find((p) => p.id === profileId);
-  // Everyone except the opener (the first role's first seat). Roles with several seats are not offered here.
-  const invited = profile ? profile.roles.slice(1) : [];
-  const addressesOk = invited.every((r) => isAddress(others[r.name] || '')) && !invited.some((r) => (others[r.name] || '').toLowerCase() === address?.toLowerCase());
-  const canContinue = !!profile && !!file && !!docHash && addressesOk;
+  // Everyone except the opener (the first seat of the first role); roles with several seats get "Add another".
+  // The first seat of the first role is the opener. Other seats: the rest of the first role up to its minimum, every
+  // other role up to its minimum; "add another" goes up to the maximum.
+  const seatsOf = (r: { name: string; min: number }, i: number) => seatsBy[r.name] ?? Array(i === 0 ? Math.max(0, r.min - 1) : r.min).fill('');
+  const invited = profile ? profile.roles.flatMap((r, i) => seatsOf(r, i).map((addr, k) => ({ role: r, addr, index: i, k }))) : [];
+  const lower = invited.map((s) => s.addr.toLowerCase());
+  const addressesOk = invited.every((s) => isAddress(s.addr)) && !lower.includes((address || '').toLowerCase()) && new Set(lower).size === lower.length;
+  const assetOk = !profile?.assetRef || assetRef.trim().length >= 4;
+  const setSeat = (roleName: string, i: number, k: number, value: string) => {
+    const r = profile!.roles[i];
+    const next = [...seatsOf(r, i)];
+    next[k] = value.trim();
+    setSeatsBy({ ...seatsBy, [roleName]: next });
+  };
+  const canContinue = !!profile && !!file && !!docHash && addressesOk && assetOk;
 
   const pick = async (f: File) => {
     setError('');
@@ -96,7 +109,8 @@ export default function NewCase() {
           docHash,
           docName: file.name,
           expiresAt: days ? new Date(Date.now() + days * 86_400_000).toISOString() : undefined,
-          parties: [{ role: profile.roles[0].name, address }, ...invited.map((r) => ({ role: r.name, address: others[r.name] }))],
+          assetRef: profile.assetRef ? assetRef.trim() : undefined,
+          parties: [{ role: profile.roles[0].name, address }, ...invited.map((s) => ({ role: s.role.name, address: s.addr }))],
           citizenDid,
           zkpProof: { proof: proof.proof, publicSignals: proof.publicSignals },
           vc: credential,
@@ -151,7 +165,7 @@ export default function NewCase() {
           <>
             <label className="block">
               <span className="text-sm text-text-secondary">Type of transaction</span>
-              <select value={profileId} onChange={(e) => setProfileId(e.target.value)} className="input w-full mt-1">
+              <select value={profileId} onChange={(e) => { setProfileId(e.target.value); setSeatsBy({}); setAssetRef(''); }} className="input w-full mt-1">
                 {profiles.map((p) => <option key={p.id} value={p.id}>{p.id} · {p.name.replace(/_/g, ' ').toLowerCase()}</option>)}
               </select>
             </label>
@@ -161,6 +175,14 @@ export default function NewCase() {
                 <p className="text-text-secondary">Signing: {profile.signing === 'SEQUENTIAL' ? 'in order, ' + profile.roles.map((r) => r.label).join(' then ') : 'in any order'}.</p>
                 <p className="text-text-secondary">Legal basis: {profile.legalBasis.join('; ')}</p>
               </div>
+            )}
+
+            {profile?.assetRef && (
+              <label className="block">
+                <span className="text-sm text-text-secondary">{profile.assetRef.label}</span>
+                <input value={assetRef} onChange={(e) => setAssetRef(e.target.value)} maxLength={40} placeholder="e.g. BD100001" className="input w-full mt-1 font-mono text-sm" />
+                <span className="text-xs text-text-secondary">The registry is checked and the asset is locked while this case is open. Demo assets: BD100001, BD100002 (clear), BD200001 (restrained), BD200002 (mortgaged).</span>
+              </label>
             )}
 
             <div>
@@ -180,18 +202,27 @@ export default function NewCase() {
                   <strong>{profile.roles[0].label}</strong>: you ({address ? address.slice(0, 10) + '…' : 'connect your wallet in the next step'})
                 </p>
               )}
-              {invited.map((r) => (
-                <label key={r.name} className="block">
-                  <span className="text-sm">{r.label}: wallet address</span>
+              {invited.map((s) => (
+                <label key={s.role.name + s.k} className="block">
+                  <span className="text-sm">{s.role.label}{s.index === 0 || s.role.max > 1 ? ` (${s.index === 0 ? s.k + 2 : s.k + 1})` : ''}: wallet address</span>
                   <input
-                    value={others[r.name] || ''}
-                    onChange={(e) => setOthers({ ...others, [r.name]: e.target.value.trim() })}
+                    value={s.addr}
+                    onChange={(e) => setSeat(s.role.name, s.index, s.k, e.target.value)}
                     placeholder="0x…"
                     className="input w-full mt-1 font-mono text-sm"
                   />
-                  {others[r.name] && !isAddress(others[r.name]) && <span className="text-xs text-status-error">This is not a valid wallet address.</span>}
+                  {s.addr && !isAddress(s.addr) && <span className="text-xs text-status-error">This is not a valid wallet address.</span>}
                 </label>
               ))}
+              {profile?.roles.map((r, i) => {
+                const have = seatsOf(r, i).length + (i === 0 ? 1 : 0);
+                return have < r.max ? (
+                  <button key={r.name} type="button" onClick={() => setSeatsBy({ ...seatsBy, [r.name]: [...seatsOf(r, i), ''] })} className="btn-secondary text-sm">
+                    Add another: {r.label.toLowerCase()}
+                  </button>
+                ) : null;
+              })}
+              {invited.length > 0 && addresses_dup(lower) && <p className="text-xs text-status-error">Each party needs a different wallet.</p>}
             </div>
 
             <label className="block">
@@ -215,7 +246,8 @@ export default function NewCase() {
               <li><span className="text-text-secondary">Type:</span> {profile?.id}</li>
               <li><span className="text-text-secondary">Document:</span> {file?.name}</li>
               <li><span className="text-text-secondary">Your wallet:</span> <span className="font-mono">{address}</span></li>
-              {invited.map((r) => <li key={r.name}><span className="text-text-secondary">{r.label}:</span> <span className="font-mono">{others[r.name]}</span></li>)}
+              {profile?.assetRef && <li><span className="text-text-secondary">{profile.assetRef.label}:</span> <span className="font-mono">{assetRef.trim().toUpperCase()}</span></li>}
+              {invited.map((s) => <li key={s.role.name + s.k}><span className="text-text-secondary">{s.role.label}:</span> <span className="font-mono">{s.addr}</span></li>)}
             </ul>
             {!address ? walletPanel : (
               <>

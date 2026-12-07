@@ -15,7 +15,7 @@ const WORKFLOW_ABI = [
   'function getRequest(uint256 requestId) external view returns (tuple(uint256 id, address citizenAddress, string citizenDid, bytes32 docHash, string documentType, bytes32 citizenIdCommitmentHash, uint8 state, uint256 createdAt, uint256 updatedAt, bytes32 videoSessionHash, uint256 videoSessionStart, uint256 videoSessionEnd, bytes caSignature, address notaryAddress, string notaryDid, uint256 sbtTokenId, string ipfsCid))',
   'function registerProfile(bytes32 profileId, string name, bytes32 profileHash, tuple(bytes32 role, uint8 min, uint8 max)[] roles, bool sequential, bool partySignatures, uint64 maxValidity) external',
   'function getProfile(bytes32 profileId) external view returns (tuple(string name, bytes32 hash, bool registered, bool active, bool sequential, bool partySignatures, uint64 maxValidity, tuple(bytes32 role, uint8 min, uint8 max)[] roles))',
-  'function initiateCase(bytes32 profileId, bytes32 docHash, uint64 expiresAt, tuple(address wallet, bytes32 role)[] invitees, string openerDid, tuple(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) proof) external returns (uint256)',
+  'function initiateCase(bytes32 profileId, bytes32 docHash, bytes32 assetKey, uint64 expiresAt, tuple(address wallet, bytes32 role)[] invitees, string openerDid, tuple(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) proof) external returns (uint256)',
   'function joinCase(uint256 requestId, address wallet, string did, tuple(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) proof) external',
   'function submitPartySignature(uint256 requestId, uint256 partyIndex, bytes signature) external',
   'function caseInfo(uint256 requestId) external view returns (bytes32 profileId, bytes32 profileHash, uint64 expiresAt, uint8 partyCount, uint8 joinedCount, uint8 signedCount, bool partySignaturesRequired, bytes32 partiesRoot)',
@@ -52,6 +52,7 @@ const WORKFLOW_ABI = [
   'error SignatureIsNotFromThisParty()',
   'error NotAllPartiesHaveJoined()',
   'error NotAllPartiesHaveSigned()',
+  'error AssetAlreadyInUse()',
   'event RequestInitiated(uint256 indexed requestId, address indexed citizen, bytes32 indexed docHash, string citizenDid)',
   'event NotarizationCompleted(uint256 indexed requestId, uint256 indexed tokenId, string citizenDid)',
 ];
@@ -239,12 +240,18 @@ export class BlockchainService implements OnModuleInit {
   }
 
   async initiateCase(args: {
-    profileId: string; docHash: string; expiresAt: number; invitees: { wallet: string; role: string }[];
+    profileId: string; docHash: string; assetKey?: string; expiresAt: number; invitees: { wallet: string; role: string }[];
     openerDid: string; proof: { pA: any; pB: any; pC: any; pubSignals: bigint[] };
   }): Promise<{ requestId: string; txHash: string }> {
-    const tx = await this.requireWorkflow().initiateCase(args.profileId, args.docHash, BigInt(args.expiresAt), args.invitees, args.openerDid, args.proof);
+    const tx = await this.requireWorkflow().initiateCase(args.profileId, args.docHash, args.assetKey ?? ethers.ZeroHash, BigInt(args.expiresAt), args.invitees, args.openerDid, args.proof);
     const receipt = await tx.wait();
     return { requestId: this.requestIdOf(receipt), txHash: receipt.hash };
+  }
+
+  /** Cancel an open request (or revoke a minted one): frees the document and asset locks. Admin only. */
+  async revokeRequest(requestId: string, reason: string): Promise<string> {
+    const tx = await this.requireWorkflow().revokeNotarization(BigInt(requestId), reason);
+    return (await tx.wait()).hash;
   }
 
   async joinCase(requestId: string, wallet: string, did: string, proof: { pA: any; pB: any; pC: any; pubSignals: bigint[] }): Promise<string> {

@@ -262,3 +262,30 @@ Mỗi giai đoạn **kết thúc ở trạng thái chạy được và có test*
 - **Ca đã mint trước GĐ 2** không có dấu tổ chức nên sẽ báo không hợp lệ ở bước xác minh (chỉ ảnh hưởng dữ liệu dev).
 - Ảnh khoảnh khắc ký là **ảnh tải lên/chụp bằng input**, chưa có kiểm tra "sống" (liveness) hay chụp trong cuộc gọi.
 - Chưa thử giao diện mới trên trình duyệt (chụp ảnh, QR).
+
+---
+
+## 11. Kết quả GĐ 3 (mua bán bất động sản)
+
+**Đã làm:** profile `REAL_ESTATE_SALE@1` (bên bán 1–2 người, bên mua 1–2 người, ký song song, ký từng trang, lưu 30 năm) và các cơ chế đi kèm.
+
+| Mục | Cách làm |
+|---|---|
+| Khóa theo tài sản (S6) | Hợp đồng: `initiateCase` nhận thêm `assetKey` (băm `LAND:<số>`); `activeRequestOfAsset` chặn mở ca thứ hai trên cùng tài sản **dù đổi `docHash`** (lỗi `AssetAlreadyInUse`), `revokeNotarization` giải phóng. 54 test hardhat (thêm 1). Kích thước 23 490 byte (giới hạn 24 576). |
+| Kiểm tra ngoài | `AssetRegistryService` **giả lập**: đọc tệp JSON mỗi lần tra (có 4 tài sản mẫu). Trả về `CLEAR`, `RESTRAINED` (ngăn chặn), `MORTGAGED` (thế chấp) hoặc không tồn tại; kiểm tra chủ sở hữu theo DID. Mỗi câu trả lời lưu ở bảng `case_checks`. |
+| Thời điểm tra | Lúc mở ca (bên mở), lúc mỗi bên bán vào ca, và **tự tra lại trước khi công chứng viên ký** (tài sản có thể bị ngăn chặn giữa chừng). Công chứng viên cũng bấm tra tay được (`POST /cases/:id/checks`). Khi đã đủ người, **mọi đồng sở hữu ghi trong sổ phải có mặt** trong danh sách bên bán (không bỏ sót vợ/chồng đồng sở hữu). |
+| Ký từng trang | Khi lưu tài liệu, server cắt PDF thành từng trang (ảnh = một trang) và băm từng trang. Mỗi bên ký thêm một thông điệp EIP-712 `PagesAck` chứa **danh sách băm các trang**; thiếu hoặc ký thiếu trang thì bị từ chối. Giao diện bắt đánh dấu đã đọc từng trang. |
+| Từ chối giải phóng khóa | `reject` giờ gọi `revokeNotarization` nếu relayer là admin: giải phóng khóa tài liệu và tài sản trên chain, ca có thể mở lại. (Cũng khắc phục hạn chế "không hủy được on-chain" của GĐ 2 khi relayer là admin.) |
+| Giao diện | Form mở ca có ô tài sản và nút "thêm bên"; trang người dân có danh sách trang cần xác nhận; trang công chứng viên có bảng kết quả tra sổ; trang xác minh công khai chỉ hiện "đã tra sổ" và số trang đã xác nhận, **không lộ mã tài sản**. |
+
+**Kiểm thử:** backend jest 198 (thêm 16); E2E có thêm `e2e-sale.ts` với 31 kiểm tra (tài sản bị ngăn chặn/thế chấp/không có/không phải chủ sở hữu bị từ chối; hai tài liệu cùng tài sản bị chặn; khóa tài sản on-chain; ký thiếu trang bị từ chối; lệnh ngăn chặn đến giữa chừng chặn bước ký; từ chối giải phóng khóa on-chain); `next build` qua.
+
+**Lệch kế hoạch / hạn chế:**
+- **Vợ/chồng** không phải vai riêng: là chỗ bán thứ hai (`SELLER` tối đa 2), vì hợp đồng bắt mỗi vai tối thiểu 1 người. Chưa kiểm tra giấy tờ hôn nhân.
+- **Khóa tài sản do backend quyết định có áp dụng hay không** (profile khai `assetRef`, backend truyền `assetKey`); hợp đồng chỉ khóa khi nhận khóa khác 0. Muốn ép trên chain cần cờ trong profile đăng ký.
+- **Mã tài sản không nằm trong chữ ký ví của người mở ca** (chữ ký chỉ gồm ví, DID, `docHash`, loại giao dịch).
+- **Từ chối chỉ giải phóng khóa khi relayer là admin**; nếu không, khóa còn cho tới khi admin thu hồi.
+- Tài sản mẫu có **danh sách chủ sở hữu rỗng** (sổ giả lập không biết chủ): kết quả ghi là `OWNER_UNVERIFIED`, không phải `CLEAR`. Chỉ khi sổ có chủ thì mới kiểm.
+- Băm trang là băm **bản PDF một trang do server tạo lại** lúc lưu, nên bên thứ ba không tự tái tạo được từ tệp gốc nếu không dùng cùng thư viện; chứng cứ nằm ở chỗ chữ ký ví của từng bên cam kết đúng danh sách này.
+- **Ca còn mở** ở GĐ 2/3 trên chain sau khi bị từ chối bởi relayer không phải admin vẫn khóa tài liệu.
+- Giao diện mới chưa thử trên trình duyệt.

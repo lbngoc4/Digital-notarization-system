@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { NotarizationRequestEntity } from '../../entities/notarization-request.entity';
 import { CASE_ENTITIES } from '../../entities/case.entity';
 import { CaseService } from '../cases/case.service';
+import { AssetRegistryService } from '../cases/asset-registry.service';
 import { CaseController } from '../cases/case.controller';
 import { CaseProfilesService } from '../cases/case-profiles.service';
 import { NotarizationService } from './notarization.service';
@@ -24,7 +25,7 @@ import { StorageModule } from '../storage/storage.module';
     AuthModule,
     StorageModule,
   ],
-  providers: [NotarizationService, CaseService, CaseProfilesService],
+  providers: [NotarizationService, CaseService, CaseProfilesService, AssetRegistryService],
   controllers: [NotarizationController, CaseController],
   exports: [NotarizationService, CaseService]
 })

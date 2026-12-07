@@ -90,7 +90,7 @@ async function main() {
   const log = (n: string) => path.join(tmp, `${n}.log`);
   console.log(`E2E workspace: ${tmp}\n  chain ${urls.rpc}   issuer ${urls.issuer}   api ${urls.api}`);
 
-  const shared = { HARDHAT_RPC_URL: urls.rpc, DEPLOYMENT_FILE: deployment, MOCK_BNEID_URL: urls.issuer };
+  const shared = { HARDHAT_RPC_URL: urls.rpc, DEPLOYMENT_FILE: deployment, MOCK_BNEID_URL: urls.issuer, ASSET_REGISTRY_PATH: path.join(tmp, 'asset-registry.json') };
   // Keep a developer's .env out of the picture: the run must behave the same on every machine
   const clean = { NODE_ENV: 'test', JWT_SECRET: '', PRIVATE_KEY: '', NOTARY_ACCOUNTS_FILE: '', CA_STORE_PATH: '' };
   let code = 1;
@@ -122,7 +122,7 @@ async function main() {
     await waitFor('backend', async () => (await fetch(`${urls.api}/api/notarization/verify/hash/0x${'0'.repeat(64)}`)).status < 500, backend, 120);
 
     // The original single-citizen flow first, then the multi-party case; stop at the first script that fails
-    for (const script of ['test/e2e-flow.ts', 'test/e2e-cases.ts']) {
+    for (const script of ['test/e2e-flow.ts', 'test/e2e-cases.ts', 'test/e2e-sale.ts']) {
       console.log(`\n=== ${script} ===`);
       const run = spawnSync('npx', ['ts-node', '--transpile-only', script], {
         cwd: pkg('backend'),

@@ -79,6 +79,17 @@ export class CaseEntity {
   @Column({ nullable: true })
   sbtTokenId: string;
 
+  /** The asset the transaction is about, as the client wrote it (normalized), and the hash that is locked on-chain */
+  @Column({ nullable: true })
+  assetRef: string;
+
+  @Column({ nullable: true })
+  assetKey: string;
+
+  /** Hash of every page of the document (JSON array), fixed when the document is stored; for pages signed one by one */
+  @Column({ type: 'text', nullable: true })
+  pageHashes: string;
+
   /** Merkle root of the parties (wallet, role, commitment), signed by the notary and recorded on-chain at the mint */
   @Column({ nullable: true })
   partiesRoot: string;
@@ -176,6 +187,10 @@ export class CaseSignatureEntity {
   @Column()
   signature: string;
 
+  /** Signature over the list of page hashes (profiles whose pages are signed one by one) */
+  @Column({ type: 'text', nullable: true })
+  pagesSignature: string;
+
   @CreateDateColumn()
   signedAt: Date;
 }
@@ -214,6 +229,37 @@ export class CaseEvidenceEntity {
   capturedAt: Date;
 }
 
+/** A check against an outside source (here a simulated registry), kept with its answer */
+@Entity('case_checks')
+export class CaseCheckEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Index('IDX_case_checks_caseId')
+  @Column()
+  caseId: string;
+
+  /** ASSET_REGISTRY | ASSET_OWNER */
+  @Column()
+  kind: string;
+
+  @Column()
+  source: string;
+
+  /** CLEAR | RESTRAINED | MORTGAGED | NOT_FOUND | OWNER_MISMATCH | OWNER_UNVERIFIED */
+  @Column()
+  result: string;
+
+  @Column({ type: 'text', nullable: true })
+  detail: string;
+
+  @Column({ nullable: true })
+  by: string;
+
+  @CreateDateColumn()
+  checkedAt: Date;
+}
+
 /** Append-only log of what happened to a case */
 @Entity('case_events')
 export class CaseEventEntity {
@@ -238,4 +284,4 @@ export class CaseEventEntity {
   at: Date;
 }
 
-export const CASE_ENTITIES = [CaseEntity, CasePartyEntity, CaseSignatureEntity, CaseEventEntity, CaseEvidenceEntity];
+export const CASE_ENTITIES = [CaseEntity, CasePartyEntity, CaseSignatureEntity, CaseEventEntity, CaseEvidenceEntity, CaseCheckEntity];

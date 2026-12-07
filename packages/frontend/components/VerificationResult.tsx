@@ -17,7 +17,7 @@ export interface VerificationData {
   /** Sealed video session evidence */
   video?: { seconds: number };
   /** Multi-party case: the rules it ran under, its end of validity, and each role with whether it signed (no names) */
-  caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[]; officeSealValid?: boolean; timeStamp?: string | null };
+  caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[]; officeSealValid?: boolean; timeStamp?: string | null; assetChecked?: boolean; pageCount?: number; pagesAcknowledged?: number };
 }
 
 type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
@@ -79,6 +79,8 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
     ...(d.caseInfo
       ? ([
           ['Parties', d.caseInfo.parties.map((p) => `${p.role.replace(/_/g, ' ').toLowerCase()}: ${p.signed ? 'signed' : 'not signed'}`).join(' · ')],
+          ...(d.caseInfo.assetChecked ? ([['Asset', 'Checked against the (simulated) land registry; locked while the case was open']] as [string, string][]) : []),
+          ...(d.caseInfo.pageCount ? ([['Pages', `${d.caseInfo.pageCount} pages; acknowledged by ${d.caseInfo.pagesAcknowledged} of ${d.caseInfo.parties.length} parties`]] as [string, string][]) : []),
           ['Office seal', d.caseInfo.officeSealValid ? 'Notary office seal verified' : 'Not verified'],
           ['Time-stamp', d.caseInfo.timeStamp ? `${new Date(d.caseInfo.timeStamp).toLocaleString('en-US')} (simulated time-stamp authority)` : 'None'],
           ['Valid until', d.caseInfo.expiresAt ? new Date(d.caseInfo.expiresAt).toLocaleDateString('en-US') : 'No end date'],

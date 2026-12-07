@@ -45,6 +45,8 @@ function setup() {
   const signatures = new FakeRepo<any>();
   const events = new FakeRepo<any>();
   const evidenceRepo = new FakeRepo<any>();
+  const checksRepo = new FakeRepo<any>();
+  const registry: any = { lookup: jest.fn((key: string) => ({ found: true, record: { key, description: 'd', status: 'CLEAR', ownerDids: [] }, source: 'SIMULATED_REGISTRY', checkedAt: 'now' })) };
   const chain: any = {
     isConnected: true,
     initiateCase: jest.fn(async () => ({ requestId: '7', txHash: 'tx' })),
@@ -80,8 +82,8 @@ function setup() {
     get: jest.fn(async (_c: string, ctx: string) => stored.get(ctx)),
   };
   const profiles: any = { list: () => [], ensureRegistered: jest.fn(async () => undefined) };
-  const svc = new CaseService(cases as any, parties as any, signatures as any, events as any, chain, sessions, pki, identity, zkp, citizenAuth, auth, storage, profiles, evidenceRepo as any);
-  return { svc, cases, parties, signatures, events, evidenceRepo, chain, sessions, pki, identity, zkp, citizenAuth, profiles, storage };
+  const svc = new CaseService(cases as any, parties as any, signatures as any, events as any, chain, sessions, pki, identity, zkp, citizenAuth, auth, storage, profiles, evidenceRepo as any, registry, checksRepo as any);
+  return { svc, cases, parties, signatures, events, evidenceRepo, checksRepo, registry, chain, sessions, pki, identity, zkp, citizenAuth, profiles, storage };
 }
 
 let n = 0;
@@ -618,5 +620,208 @@ describe('both signatures, a time-stamp and delivery', () => {
     const noTime: any = await ctx.svc.verify(minted.certificateNumber);
     expect(noTime.caValidation.valid).toBe(false);
     expect(noTime.caValidation.errors.join()).toMatch(/time-stamp is missing/);
+  });
+});
+
+// ---- phase 3: an asset, outside checks, pages signed one by one -------------------------------------------------
+
+import { PDFDocument } from 'pdf-lib';
+import { pageHashesOf } from './case-pages';
+
+const makePdf = async (pages: number) => {
+  const d = await PDFDocument.create();
+  for (let i = 0; i < pages; i++) d.addPage().drawText(`page ${i + 1}`);
+  return Buffer.from(await d.save());
+};
+
+describe('the asset of a sale and the outside checks', () => {
+  const SALE_DOC = Buffer.from('%PDF-1.4 not a real pdf');
+  const saleDto = (over: any = {}) => createDto({
+    profileId: 'REAL_ESTATE_SALE',
+    docHash: '0x' + createHash('sha256').update(SALE_DOC).digest('hex'),
+    docName: 'sale.pdf',
+    assetRef: 'bd100001',
+    parties: [{ role: 'SELLER', address: alice.address }, { role: 'BUYER', address: bob.address }],
+    ...over,
+  });
+  const lookupAs = (ctx: ReturnType<typeof setup>, rec: any) =>
+    ctx.registry.lookup.mockImplementation((key: string) => ({ found: !!rec, record: rec && { key, description: 'd', ownerDids: [], ...rec }, source: 'SIMULATED_REGISTRY', checkedAt: 'now' }));
+
+  it('names and normalizes the asset, passes its hash to the chain, and keeps the check', async () => {
+    const ctx = setup();
+    const res: any = await ctx.svc.createCase(saleDto() as any);
+    expect(ctx.registry.lookup).toHaveBeenCalledWith('LAND:BD100001');
+    expect(ctx.chain.initiateCase.mock.calls[0][0].assetKey).toBe(require('ethers').id('LAND:BD100001'));
+    expect(res.assetRef).toBe('BD100001');
+    expect(res.checks.map((c: any) => [c.kind, c.result])).toEqual([['ASSET_REGISTRY', 'CLEAR'], ['ASSET_OWNER', 'OWNER_UNVERIFIED']]);
+  });
+
+  it('refuses a missing or odd asset reference, and an asset on a transaction that has none', async () => {
+    const ctx = setup();
+    await expect(ctx.svc.createCase(saleDto({ assetRef: undefined }) as any)).rejects.toThrow(/Give the asset/);
+    await expect(ctx.svc.createCase(saleDto({ assetRef: '<script>' }) as any)).rejects.toThrow(/Give the asset/);
+    await expect(ctx.svc.createCase(createDto({ assetRef: 'BD100001' }) as any)).rejects.toThrow(/not about a particular asset/);
+    expect(ctx.chain.initiateCase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['RESTRAINED', /restrained/], ['MORTGAGED', /mortgaged/],
+  ])('an asset that is %s cannot be notarized, and nothing reaches the chain', async (status, re) => {
+    const ctx = setup();
+    lookupAs(ctx, { status, note: 'by the court' });
+    await expect(ctx.svc.createCase(saleDto() as any)).rejects.toThrow(re);
+    expect(ctx.chain.initiateCase).not.toHaveBeenCalled();
+    expect(ctx.cases.rows).toHaveLength(0);
+  });
+
+  it('an asset that is not in the registry cannot be notarized', async () => {
+    const ctx = setup();
+    lookupAs(ctx, null);
+    await expect(ctx.svc.createCase(saleDto() as any)).rejects.toThrow(/not in the land registry/);
+  });
+
+  it('a seller who is not a recorded owner is refused, at the opening and at the seat', async () => {
+    const ctx = setup();
+    lookupAs(ctx, { status: 'CLEAR', ownerDids: ['did:key:zSomeoneElse'] });
+    await expect(ctx.svc.createCase(saleDto() as any)).rejects.toThrow(/not a recorded owner/);
+
+    const joint = setup();
+    lookupAs(joint, { status: 'CLEAR', ownerDids: ['did:key:zAlice', 'did:key:zBob'] });
+    const opened = await joint.svc.createCase(saleDto({ parties: [{ role: 'SELLER', address: alice.address }, { role: 'SELLER', address: eve.address }, { role: 'BUYER', address: bob.address }] }) as any);
+    await expect(joint.svc.joinCase(opened.id, { ...evidence({ citizenDid: 'did:key:zEve', vc: { credentialSubject: { id: 'did:key:zEve' } } }), citizenAddress: eve.address } as any)).rejects.toThrow(/not a recorded owner/);
+    expect(joint.chain.joinCase).not.toHaveBeenCalled();
+    // a buyer is not checked as an owner
+    await joint.svc.joinCase(opened.id, { ...evidence({ citizenDid: 'did:key:zBuyer', vc: { credentialSubject: { id: 'did:key:zBuyer' } } }), citizenAddress: bob.address } as any);
+  });
+
+  it('a second case about the same asset is refused whatever its document, until the first one ends', async () => {
+    const ctx = setup();
+    await ctx.svc.createCase(saleDto() as any);
+    await expect(ctx.svc.createCase(saleDto({ docHash: '0x' + '77'.repeat(32) }) as any)).rejects.toThrow(/asset already has an active/);
+    ctx.cases.rows[0].state = S.REVOKED;
+    await ctx.svc.createCase(saleDto({ docHash: '0x' + '77'.repeat(32) }) as any);
+  });
+
+  it('the contract is the last word: its refusal of a locked asset becomes a 409', async () => {
+    const ctx = setup();
+    ctx.chain.initiateCase.mockRejectedValueOnce({ message: 'x', revert: { name: 'AssetAlreadyInUse' } });
+    await expect(ctx.svc.createCase(saleDto() as any)).rejects.toThrow(/asset already has an active/);
+    expect(ctx.cases.rows).toHaveLength(0);
+  });
+
+  const toSale = async (ctx: ReturnType<typeof setup>, pdf: Buffer, over: any = {}) => {
+    const dto = saleDto({ docHash: '0x' + createHash('sha256').update(pdf).digest('hex'), ...over });
+    const opened = await ctx.svc.createCase(dto as any);
+    const room = (a: string) => ctx.parties.rows.find((p) => p.address === a).videoRoomId;
+    await ctx.svc.joinCase(opened.id, { ...evidence({ citizenDid: 'did:key:zBob', vc: { credentialSubject: { id: 'did:key:zBob' } } }), citizenAddress: bob.address } as any);
+    await ctx.svc.recordVideoSession(opened.id, notary);
+    const a = asParty(opened, alice, room);
+    const b = asParty(opened, bob, room);
+    return { id: opened.id, a, b };
+  };
+  const pagesSig = async (w: HDNodeWallet, ctx: ReturnType<typeof setup>, id: string, actor: any) => {
+    const t = ((await ctx.svc.signingInfo(id, actor)) as any).pagesTypedData;
+    return w.signTypedData(t.domain, t.types, t.message);
+  };
+
+  it('the registry is asked again before the seal: a restraint that arrived meanwhile blocks the notary', async () => {
+    const ctx = setup();
+    const pdf = await makePdf(2);
+    const { id, a, b } = await toSale(ctx, pdf);
+    await ctx.svc.storeDocument(id, { buffer: pdf }, a);
+    await ctx.svc.submitPartySignature(id, await sign(alice as any, ctx, id, a), a, await pagesSig(alice as any, ctx, id, a));
+    await ctx.svc.submitPartySignature(id, await sign(bob as any, ctx, id, b), b, await pagesSig(bob as any, ctx, id, b));
+    lookupAs(ctx, { status: 'RESTRAINED', note: 'enforcement' });
+    await expect(ctx.svc.submitSignature(id, notary)).rejects.toThrow(/restrained/);
+    expect(ctx.chain.submitCASignature).not.toHaveBeenCalled();
+    expect(ctx.checksRepo.rows.some((r) => r.result === 'RESTRAINED' && r.by === 'notary:notary-1')).toBe(true);
+    lookupAs(ctx, { status: 'CLEAR' });
+    await ctx.svc.submitSignature(id, notary);
+  });
+
+  it('a co-owner left out of the sellers blocks the seal', async () => {
+    const ctx = setup();
+    const pdf = await makePdf(1);
+    const { id, a, b } = await toSale(ctx, pdf);
+    await ctx.svc.storeDocument(id, { buffer: pdf }, a);
+    await ctx.svc.submitPartySignature(id, await sign(alice as any, ctx, id, a), a, await pagesSig(alice as any, ctx, id, a));
+    await ctx.svc.submitPartySignature(id, await sign(bob as any, ctx, id, b), b, await pagesSig(bob as any, ctx, id, b));
+    lookupAs(ctx, { status: 'CLEAR', ownerDids: ['did:key:zAlice', 'did:key:zTheSpouse'] });
+    await expect(ctx.svc.submitSignature(id, notary)).rejects.toThrow(/1 recorded owner\(s\).*all co-owners/);
+  });
+
+  it('pages: stored as hashes, one signature over the list per party, required and checked', async () => {
+    const ctx = setup();
+    const pdf = await makePdf(3);
+    const { id, a, b } = await toSale(ctx, pdf);
+    await expect(ctx.svc.storeDocument(id, { buffer: Buffer.from('not a pdf at all') }, a)).rejects.toThrow(/hash mismatch/);
+    const stored: any = await ctx.svc.storeDocument(id, { buffer: pdf }, a);
+    expect(stored.pageCount).toBe(3);
+    expect(JSON.parse(ctx.cases.rows[0].pageHashes)).toEqual(await pageHashesOf(pdf));
+
+    const info: any = await ctx.svc.signingInfo(id, a);
+    expect(info.pages.count).toBe(3);
+    expect(info.pagesTypedData.message.pageHashes).toEqual(info.pages.hashes);
+
+    const sig = await sign(alice as any, ctx, id, a);
+    await expect(ctx.svc.submitPartySignature(id, sig, a)).rejects.toThrow(/Acknowledge every page/);
+    await expect(ctx.svc.submitPartySignature(id, sig, a, await pagesSig(bob as any, ctx, id, a))).rejects.toThrow(/page acknowledgement is not from your wallet/);
+    expect(ctx.chain.submitPartySignature).not.toHaveBeenCalled();
+    await ctx.svc.submitPartySignature(id, sig, a, await pagesSig(alice as any, ctx, id, a));
+    expect(ctx.signatures.rows[0].pagesSignature).toMatch(/^0x/);
+  });
+
+  it('a page signature over other pages does not count', async () => {
+    const ctx = setup();
+    const pdf = await makePdf(2);
+    const { id, a } = await toSale(ctx, pdf);
+    await ctx.svc.storeDocument(id, { buffer: pdf }, a);
+    const t = ((await ctx.svc.signingInfo(id, a)) as any).pagesTypedData;
+    const other = await (alice as any).signTypedData(t.domain, t.types, { ...t.message, pageHashes: [t.message.pageHashes[0]] });
+    await expect(ctx.svc.submitPartySignature(id, await sign(alice as any, ctx, id, a), a, other)).rejects.toThrow(/page acknowledgement is not from your wallet/);
+  });
+
+  it('a document that cannot be split into pages is refused for page-by-page profiles', async () => {
+    const ctx = setup();
+    const txt = Buffer.from('plain text contract');
+    const { id, a } = await toSale(ctx, txt);
+    await expect(ctx.svc.storeDocument(id, { buffer: txt }, a)).rejects.toThrow(/PDF or an image|valid PDF/);
+    expect(ctx.cases.rows[0].ipfsCid).toBeFalsy();
+  });
+
+  it('the notary can ask the registry again by hand, and every answer is kept', async () => {
+    const ctx = setup();
+    const { id } = await toSale(ctx, await makePdf(1));
+    const before = ctx.checksRepo.rows.length;
+    const r: any = await ctx.svc.runChecks(id, notary);
+    expect(r.ok).toBe(true);
+    expect(ctx.checksRepo.rows.length).toBeGreaterThan(before);
+    const other = setup();
+    const poaCase = await other.svc.createCase(createDto() as any);
+    await expect(other.svc.runChecks(poaCase.id, notary)).rejects.toThrow(/no asset to check/);
+  });
+});
+
+describe('refusing frees the locks', () => {
+  it('when the relayer can revoke, the document and the asset are released on-chain', async () => {
+    const ctx = setup();
+    ctx.chain.relayerIsAdmin = jest.fn(async () => true);
+    ctx.chain.revokeRequest = jest.fn(async () => 'tx');
+    const opened = await ctx.svc.createCase(createDto() as any);
+    const res: any = await ctx.svc.reject(opened.id, 'The document is not a power of attorney.', notary);
+    expect(ctx.chain.revokeRequest).toHaveBeenCalledWith('7', expect.stringContaining('Refused by the notary'));
+    expect(res.state).toBe(S.REVOKED);
+    expect(JSON.parse(ctx.events.rows.find((e) => e.type === 'REJECTED').payload).locksReleased).toBe(true);
+    await ctx.svc.createCase(createDto() as any); // the same document can be brought again
+  });
+
+  it('when it cannot, the case is still refused and the event says the locks stay', async () => {
+    const ctx = setup();
+    ctx.chain.relayerIsAdmin = jest.fn(async () => false);
+    const opened = await ctx.svc.createCase(createDto() as any);
+    const res: any = await ctx.svc.reject(opened.id, 'The document is not a power of attorney.', notary);
+    expect(res.rejected).toBe(true);
+    expect(res.state).toBe(S.INITIATED);
+    expect(JSON.parse(ctx.events.rows.find((e) => e.type === 'REJECTED').payload).locksReleased).toBe(false);
   });
 });

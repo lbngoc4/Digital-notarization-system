@@ -49,6 +49,7 @@ export default function CasePage() {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [readPages, setReadPages] = useState<boolean[]>([]);
   const alive = useRef(true);
 
   useEffect(() => setAccess(getCaseAccess(id)), [id]);
@@ -108,7 +109,11 @@ export default function CasePage() {
     try {
       const { domain, types, message } = signing.typedData;
       const signature = await signer.signTypedData(domain, types, message);
-      await submitCaseSignature(id, signature);
+      // Profiles that sign page by page: the wallet also signs the list of page hashes
+      const pagesSignature = signing.pagesTypedData
+        ? await signer.signTypedData(signing.pagesTypedData.domain, signing.pagesTypedData.types, signing.pagesTypedData.message)
+        : undefined;
+      await submitCaseSignature(id, signature, pagesSignature);
       await refresh();
     } catch (e) {
       setError(apiMessage(e, 'Your signature could not be recorded. Please try again.'));
@@ -142,6 +147,7 @@ export default function CasePage() {
             {me && <span className="text-sm text-text-secondary">You are: <strong>{roleLabel(view, me.role)}</strong></span>}
           </div>
           <p className="text-sm text-text-secondary">{view ? caseStateLabel(view.state) : 'Loading…'}</p>
+          {view?.assetRef && <p className="text-xs text-text-secondary mt-1">Asset <span className="font-mono">{view.assetRef}</span> is locked for this case.</p>}
           {view?.rejected && (
             <div role="alert" className="mt-3 flex gap-2 p-3 rounded-lg border border-status-error/40 bg-status-error/10 text-status-error text-sm">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" /><span>The notary refused this case: {view.rejectReason}</span>
@@ -211,11 +217,25 @@ export default function CasePage() {
                     <input type="file" accept="image/jpeg,image/png" capture="user" className="hidden" onChange={(e) => sendPhoto(e.target.files?.[0])} />
                   </label>
                 </div>
+                {signing.pages && (
+                  <div className="mb-4 p-3 rounded-lg border border-border-default text-sm">
+                    <p className="mb-2 font-medium">This document is signed page by page. Confirm each page you have read ({signing.pages.count} pages):</p>
+                    <ul className="space-y-1">
+                      {signing.pages.hashes.map((h, i) => (
+                        <li key={h + i} className="flex items-center gap-2">
+                          <input type="checkbox" id={`page-${i}`} checked={!!readPages[i]} onChange={(e) => setReadPages(signing.pages!.hashes.map((_, j) => (j === i ? e.target.checked : !!readPages[j])))} />
+                          <label htmlFor={`page-${i}`}>Page {i + 1} <span className="font-mono text-xs text-text-secondary">{h.slice(0, 12)}…</span></label>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-xs text-text-secondary mt-2">Your wallet will ask for two signatures: the document, and the list of these pages.</p>
+                  </div>
+                )}
                 <p className="text-sm text-text-secondary mb-3">
                   By signing you confirm that you have read the document with fingerprint <span className="font-mono">{view.docHash.slice(0, 12)}…</span>.
                   Your wallet signs this fingerprint; nothing else.
                 </p>
-                <button onClick={sign} disabled={busy || !signing.photoTaken} className="btn-primary w-full py-3">
+                <button onClick={sign} disabled={busy || !signing.photoTaken || (!!signing.pages && !signing.pages.hashes.every((_, i) => readPages[i]))} className="btn-primary w-full py-3">
                   {busy ? <><Loader2 className="w-4 h-4 animate-spin" /> Signing…</> : 'Sign with my wallet'}
                 </button>
               </>

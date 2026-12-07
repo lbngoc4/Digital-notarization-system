@@ -211,6 +211,7 @@ export interface CaseParty {
   signedAt?: string | null;
   hasPhoto?: boolean;
 }
+export interface CaseCheck { id: string; kind: string; source: string; result: string; detail?: string | null; by?: string | null; checkedAt: string }
 export interface CaseView {
   id: string;
   profileId: string;
@@ -227,6 +228,9 @@ export interface CaseView {
   rejectReason?: string | null;
   /** The office seal and the time-stamp have been made */
   sealed?: boolean;
+  assetRef?: string | null;
+  checks?: CaseCheck[];
+  pageCount?: number;
   parties: CaseParty[];
   profile?: { id: string; name: string; signing: 'SEQUENTIAL' | 'PARALLEL'; partySignatures: boolean; roles: { name: string; label: string; min: number; max: number }[] };
   room?: { position: number; role: string };
@@ -242,6 +246,9 @@ export interface CaseProfileInfo {
   partySignatures: boolean;
   requiredDocuments: string[];
   hash: string;
+  /** Profiles about an asset: the case names it and the registry is consulted */
+  assetRef?: { kind: string; label: string; ownerRoles: string[] };
+  signPerPage?: boolean;
 }
 
 /** A party's access to ONE case: the token and the party's own video room. */
@@ -267,6 +274,7 @@ export async function createCase(data: {
   docHash: string;
   docName: string;
   expiresAt?: string;
+  assetRef?: string;
   parties: { role: string; address: string }[];
   citizenDid: string;
   zkpProof: { proof: any; publicSignals: string[] };
@@ -312,11 +320,13 @@ export async function downloadCaseDocument(caseId: string): Promise<Blob> {
 export async function getCaseSigning(caseId: string) {
   return (await backendApi.get(`/api/cases/${caseId}/signing`, caseAuth(caseId))).data as {
     position: number; role: string; open: boolean; alreadySigned: boolean; yourTurn: boolean; photoTaken: boolean;
+    pages?: { count: number; hashes: string[] };
+    pagesTypedData?: { domain: any; types: Record<string, any[]>; message: Record<string, any> };
     typedData: { domain: any; types: Record<string, any[]>; message: Record<string, any> };
   };
 }
-export async function submitCaseSignature(caseId: string, signature: string): Promise<CaseView> {
-  return (await backendApi.post(`/api/cases/${caseId}/signatures`, { signature }, caseAuth(caseId))).data;
+export async function submitCaseSignature(caseId: string, signature: string, pagesSignature?: string): Promise<CaseView> {
+  return (await backendApi.post(`/api/cases/${caseId}/signatures`, { signature, pagesSignature }, caseAuth(caseId))).data;
 }
 /** The photo of the party at the moment of signing (JPEG or PNG), taken with the party's own token. */
 export async function uploadSigningPhoto(caseId: string, file: Blob) {
@@ -328,6 +338,7 @@ export async function uploadSigningPhoto(caseId: string, file: Blob) {
 export async function downloadSigningPhoto(caseId: string, position: number): Promise<Blob> {
   return (await backendApi.get(`/api/cases/${caseId}/evidence/${position}`, { ...caseAuth(caseId), responseType: 'blob' })).data;
 }
+export const runCaseChecks = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/checks`, {})).data as { ok: boolean; problem: string | null; checks: CaseCheck[] };
 export const rejectCase = async (caseId: string, reason: string) => (await backendApi.post(`/api/cases/${caseId}/reject`, { reason })).data as CaseView;
 export const sealCaseVideo = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/video-session`, {})).data;
 export const signCaseAsNotary = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/sign`, {})).data;

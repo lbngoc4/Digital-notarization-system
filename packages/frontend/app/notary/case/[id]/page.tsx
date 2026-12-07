@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useRequireNotary } from '@/lib/useRequireNotary';
-import { CaseView, downloadCaseDocument, downloadSigningPhoto, getCase, getStoredNotary, mintCase, rejectCase, sealCaseVideo, signCaseAsNotary } from '@/lib/api';
+import { CaseView, downloadCaseDocument, downloadSigningPhoto, getCase, getStoredNotary, mintCase, rejectCase, runCaseChecks, sealCaseVideo, signCaseAsNotary } from '@/lib/api';
 import { VideoCall } from '@/components/VideoCall';
 import { apiMessage, caseStateLabel, roleLabel, shortAddr } from '@/lib/caseLabels';
 import { AlertTriangle, CheckCircle2, Clock, Download, Loader2 } from 'lucide-react';
@@ -19,6 +19,8 @@ export default function NotaryCase() {
   const [photo, setPhoto] = useState<{ position: number; url: string } | null>(null);
   const [reason, setReason] = useState('');
   const [refusing, setRefusing] = useState(false);
+  const [checkBusy, setCheckBusy] = useState(false);
+  const [checkNote, setCheckNote] = useState('');
   const alive = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -57,6 +59,20 @@ export default function NotaryCase() {
       setPhoto({ position, url: URL.createObjectURL(blob) });
     } catch (e) {
       setError(apiMessage(e, 'The photo could not be loaded.'));
+    }
+  };
+
+  const askRegistry = async () => {
+    setCheckBusy(true);
+    setError('');
+    try {
+      const r = await runCaseChecks(id);
+      setCheckNote(r.ok ? 'The registry shows nothing in the way.' : r.problem || 'The registry blocks this case.');
+      await refresh();
+    } catch (e) {
+      setError(apiMessage(e, 'The registry could not be asked.'));
+    } finally {
+      setCheckBusy(false);
     }
   };
 
@@ -152,6 +168,27 @@ export default function NotaryCase() {
       {error && (
         <div role="alert" className="flex gap-2 p-3 rounded-lg border border-status-error/40 bg-status-error/10 text-status-error text-sm">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" /><span>{error}</span>
+        </div>
+      )}
+
+      {view?.assetRef && (
+        <div className="glass-card rounded-xl p-5 space-y-3">
+          <h2 className="font-bold">Asset: <span className="font-mono">{view.assetRef}</span></h2>
+          <ul className="text-sm divide-y divide-border-default">
+            {(view.checks ?? []).slice(-8).map((c) => (
+              <li key={c.id} className="py-1.5 flex flex-wrap justify-between gap-2">
+                <span>{c.kind === 'ASSET_OWNER' ? 'Owners' : 'Registry'}: <strong className={c.result === 'CLEAR' ? 'text-status-success' : c.result === 'OWNER_UNVERIFIED' ? '' : 'text-status-error'}>{c.result.replace(/_/g, ' ').toLowerCase()}</strong></span>
+                <span className="text-xs text-text-secondary">{new Date(c.checkedAt).toLocaleString()} · {c.by}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-text-secondary">The registry here is simulated. It is asked again automatically before you seal.</p>
+          {!view.rejected && view.state !== 'NOTARIZED_MINTED' && (
+            <div className="flex items-center gap-3">
+              <button onClick={askRegistry} disabled={checkBusy} className="btn-secondary text-sm">{checkBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Ask the registry again</button>
+              {checkNote && <span className="text-sm">{checkNote}</span>}
+            </div>
+          )}
         </div>
       )}
 

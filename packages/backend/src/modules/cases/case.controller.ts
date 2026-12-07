@@ -93,6 +93,14 @@ export class CaseController {
     return this.cases.reject(id, body.reason, req.notary);
   }
 
+  /** Ask the (simulated) registry about the asset again and keep the answer */
+  @Post(':id/checks')
+  @UseGuards(NotaryGuard)
+  @HttpCode(HttpStatus.OK)
+  runChecks(@Param('id') id: string, @Req() req: any) {
+    return this.cases.runChecks(id, req.notary);
+  }
+
   // ---- party steps --------------------------------------------------------------------------
 
   /** The exact message the calling party signs with their wallet, and whether it is their turn */
@@ -107,7 +115,7 @@ export class CaseController {
   @UseGuards(ParticipantGuard)
   @HttpCode(HttpStatus.CREATED)
   submitSignature(@Param('id') id: string, @Body() body: PartySignatureDto, @Req() req: any) {
-    return this.cases.submitPartySignature(id, body.signature, actorOf(req));
+    return this.cases.submitPartySignature(id, body.signature, actorOf(req), body.pagesSignature);
   }
 
   // ---- the document and the record --------------------------------------------------------------
@@ -150,6 +158,12 @@ export class CaseController {
     const { bytes, mime } = await this.cases.readSigningPhoto(id, Number(position), actorOf(req));
     res.set({ 'Content-Type': mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Disposition': 'inline' });
     res.send(bytes);
+  }
+
+  @Get(':id/checks')
+  @UseGuards(ParticipantGuard)
+  checks(@Param('id') id: string, @Req() req: any) {
+    return this.cases.checksOf(id, actorOf(req));
   }
 
   @Get(':id/events')
