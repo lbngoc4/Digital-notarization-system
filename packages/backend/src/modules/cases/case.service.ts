@@ -12,7 +12,7 @@ import { createHash, randomBytes } from 'crypto';
 import { id as keccakId, verifyTypedData } from 'ethers';
 import { Repository } from 'typeorm';
 import { WorkflowState } from '../../entities/notarization-request.entity';
-import { CaseCheckEntity, CaseEntity, CaseEventEntity, CaseEvidenceEntity, CasePartyEntity, CaseSignatureEntity, PartyStatus } from '../../entities/case.entity';
+import { CaseCheckEntity, CaseComplaintEntity, CaseEntity, CaseEventEntity, CaseEvidenceEntity, CasePartyEntity, CaseSignatureEntity, PartyStatus } from '../../entities/case.entity';
 import { BlockchainService, chainErrorMessage } from '../blockchain/blockchain.service';
 import { SessionService } from '../session/session.service';
 import { CaEnvelope, OrgSealEnvelope, OrgSealPayload, PKIService, SignedPayload, TimestampToken, sha256Hex } from '../pki/pki.service';
@@ -78,6 +78,7 @@ export class CaseService {
     @InjectRepository(CaseEvidenceEntity) private evidence: Repository<CaseEvidenceEntity>,
     private registry: AssetRegistryService,
     @InjectRepository(CaseCheckEntity) private checks: Repository<CaseCheckEntity>,
+    @InjectRepository(CaseComplaintEntity) private complaints: Repository<CaseComplaintEntity>,
   ) {}
 
   // ---- helpers --------------------------------------------------------------------------------
@@ -162,6 +163,16 @@ export class CaseService {
     return {
       ...c,
       checks: await this.checks.find({ where: { caseId: c.id } }),
+      notice: profile?.noticePeriodDays
+        ? {
+            endsAt: c.noticeEndsAt,
+            confirmedAt: c.noticeConfirmedAt,
+            location: c.noticeLocation ?? null,
+            blocked: await this.noticeBlock(c, profile),
+            // The text of a complaint and who filed it are for the notary
+            complaints: (await this.complaintsOf(c.id)).map((x) => (actor?.notary ? x : { id: x.id, createdAt: x.createdAt, resolvedAt: x.resolvedAt, outcome: x.outcome })),
+          }
+        : null,
       pageCount: c.pageHashes ? (JSON.parse(c.pageHashes) as string[]).length : 0,
       rejected: !!c.rejectedAt,
       sealed: !!(c.orgSeal && c.timestampToken),
@@ -216,7 +227,7 @@ export class CaseService {
     const rows: CheckRow[] = [];
     if (!look.found || !look.record) {
       rows.push({ kind: 'ASSET_REGISTRY', result: 'NOT_FOUND', detail: { asset: assetText } });
-      return { rows, problem: 'This asset is not in the land registry' };
+      return { rows, problem: profile.assetRef?.kind === 'ESTATE' ? 'This death certificate is not in the (simulated) civil registry' : 'This asset is not in the land registry' };
     }
     const rec = look.record;
     rows.push({ kind: 'ASSET_REGISTRY', result: rec.status, detail: { asset: assetText, description: rec.description, note: rec.note ?? null } });
@@ -232,14 +243,14 @@ export class CaseService {
     for (const o of owners) {
       if (!rec.ownerDids.includes(o.did!)) {
         rows.push({ kind: 'ASSET_OWNER', result: 'OWNER_MISMATCH', detail: { role: o.role } });
-        return { rows, problem: 'A seller is not a recorded owner of this asset' };
+        return { rows, problem: profile.assetRef?.kind === 'ESTATE' ? 'A party is not a recorded heir of this estate' : 'A seller is not a recorded owner of this asset' };
       }
     }
     if (complete) {
       const missing = rec.ownerDids.filter((d) => !owners.some((o) => o.did === d));
       if (missing.length) {
         rows.push({ kind: 'ASSET_OWNER', result: 'OWNER_MISSING', detail: { missing: missing.length } });
-        return { rows, problem: `${missing.length} recorded owner(s) of this asset are not among the sellers: all co-owners must take part` };
+        return { rows, problem: profile.assetRef?.kind === 'ESTATE' ? `${missing.length} recorded heir(s) are not among the parties: every heir must take part` : `${missing.length} recorded owner(s) of this asset are not among the sellers: all co-owners must take part` };
       }
     }
     rows.push({ kind: 'ASSET_OWNER', result: 'CLEAR', detail: { owners: owners.length } });
@@ -285,6 +296,89 @@ export class CaseService {
   private async missingAttestations(c: CaseEntity, profile: CaseProfile): Promise<string[]> {
     const rows = await this.checks.find({ where: { caseId: c.id, source: 'NOTARY', result: 'PASS' } });
     return (profile.requiredAttestations ?? []).filter((k) => !rows.some((r) => r.kind === k));
+  }
+
+  // ---- the public notice (inheritance) -------------------------------------------------------------
+
+  private async complaintsOf(caseId: string) {
+    return this.complaints.find({ where: { caseId } });
+  }
+
+  /** What stops the case from going on because of the notice, or null */
+  private async noticeBlock(c: CaseEntity, profile: CaseProfile): Promise<string | null> {
+    if (!profile.noticePeriodDays) return null;
+    const open = (await this.complaintsOf(c.id)).filter((x) => !x.resolvedAt).length;
+    if (open) return `The case is on hold: ${open} complaint(s) against the notice must be decided by the notary first`;
+    if (!c.noticeConfirmedAt) return 'The public notice has not been confirmed by the commune yet';
+    const now = await this.chain.now();
+    if (c.noticeEndsAt && now * 1000 < c.noticeEndsAt.getTime()) return `The notice period runs until ${c.noticeEndsAt.toISOString()}`;
+    return null;
+  }
+
+  /** Public: what the notice says, with no names */
+  async publicNotice(id: string) {
+    const c = await this.load(id);
+    const profile = this.profileOf(c);
+    if (!profile.noticePeriodDays) throw new NotFoundException('This case has no public notice');
+    const list = await this.partiesOf(c.id);
+    const complaints = await this.complaintsOf(c.id);
+    const now = this.chain.isConnected ? await this.chain.now() : Math.floor(Date.now() / 1000);
+    return {
+      id: c.id,
+      profileName: profile.name,
+      subject: { label: profile.assetRef?.label ?? null, ref: c.assetRef },
+      partyCount: list.length,
+      roles: [...new Set(list.map((p) => p.role))],
+      state: c.state,
+      refused: !!c.rejectedAt,
+      postedAt: c.createdAt,
+      endsAt: c.noticeEndsAt,
+      periodOver: !!c.noticeEndsAt && now * 1000 >= c.noticeEndsAt.getTime(),
+      confirmedAt: c.noticeConfirmedAt,
+      location: c.noticeLocation ?? null,
+      openComplaints: complaints.filter((x) => !x.resolvedAt).length,
+      onHold: complaints.some((x) => !x.resolvedAt),
+    };
+  }
+
+  async complain(id: string, text: string, contact?: string) {
+    const c = await this.loadOpen(id);
+    const profile = this.profileOf(c);
+    if (!profile.noticePeriodDays) throw new BadRequestException('This case has no public notice');
+    if (c.state === WorkflowState.NOTARIZED_MINTED || c.state === WorkflowState.REVOKED) throw new ConflictException('The notarization is already done');
+    const row = await this.complaints.save(this.complaints.create({ caseId: c.id, text: text.trim(), contact: contact?.trim() || null, resolvedAt: null }));
+    await this.log(c.id, 'public', 'COMPLAINT_FILED', { complaintId: row.id });
+    return { id: row.id, onHold: true };
+  }
+
+  /** The SIMULATED commune: one shared key (COMMUNE_KEY; in development "commune-demo"). Not real. */
+  async confirmNotice(id: string, key: string, location: string) {
+    const expected = process.env.COMMUNE_KEY || (process.env.NODE_ENV === 'production' ? '' : 'commune-demo');
+    if (!expected) throw new ServiceUnavailableException('The commune confirmation is not configured');
+    if (key !== expected) throw new ForbiddenException('The commune key is wrong');
+    const c = await this.loadOpen(id);
+    if (!this.profileOf(c).noticePeriodDays) throw new BadRequestException('This case has no public notice');
+    if (c.noticeConfirmedAt) throw new ConflictException('The notice was confirmed already');
+    c.noticeConfirmedAt = new Date();
+    c.noticeLocation = location.trim();
+    await this.cases.save(c);
+    await this.log(c.id, 'commune', 'NOTICE_CONFIRMED', { location: c.noticeLocation });
+    return this.publicNotice(id);
+  }
+
+  async resolveComplaint(id: string, complaintId: string, outcome: 'DISMISSED' | 'UPHELD', note: string, notary: { id: string }) {
+    const c = await this.loadOpen(id);
+    const row = (await this.complaintsOf(c.id)).find((x) => x.id === complaintId);
+    if (!row) throw new NotFoundException('Complaint not found');
+    if (row.resolvedAt) throw new ConflictException('This complaint was decided already');
+    row.resolvedAt = new Date();
+    row.outcome = outcome;
+    row.note = note.trim();
+    row.resolvedBy = `notary:${notary.id}`;
+    await this.complaints.save(row);
+    await this.log(c.id, `notary:${notary.id}`, 'COMPLAINT_DECIDED', { complaintId, outcome });
+    if (outcome === 'UPHELD') return this.reject(id, `A complaint against the notice was upheld: ${row.note}`, notary);
+    return this.view(c, { notary });
   }
 
   async checksOf(id: string, actor: Actor) {
@@ -353,8 +447,15 @@ export class CaseService {
       }),
     );
 
+    let noticeEndsAt: Date | null = null;
+    if (profile.noticePeriodDays) {
+      // The contract fixed the end from the profile at the moment of opening: that is the authority
+      const info = await this.chain.getCaseInfo(requestId);
+      noticeEndsAt = info.noticeEnd ? new Date(info.noticeEnd * 1000) : null;
+    }
     const saved = await this.cases.save(
       this.cases.create({
+        noticeEndsAt,
         profileId: profile.id,
         profileVersion: profile.version,
         profileHash: profileHash(profile),
@@ -521,6 +622,8 @@ export class CaseService {
     if (!profile.partySignatures) throw new BadRequestException('This kind of transaction has no party signatures');
     if (c.state !== WorkflowState.VIDEO_VERIFIED) throw new BadRequestException('Signing opens after the notary has verified every party');
     if (!c.ipfsCid) throw new BadRequestException('The document has not been uploaded, so there is nothing to read and sign yet');
+    const held = await this.noticeBlock(c, profile);
+    if (held) throw new ConflictException(held);
     const list = await this.partiesOf(c.id);
     const me = this.partyOf(list, actor);
     const sigs = await this.signatures.find({ where: { caseId: c.id } });
@@ -661,6 +764,8 @@ export class CaseService {
       }
     }
 
+    const held = await this.noticeBlock(c, profile);
+    if (held) throw new ConflictException(held);
     const missing = await this.missingAttestations(c, profile);
     if (missing.length) throw new BadRequestException(`The notary has not yet stated: ${missing.join(', ')}`);
 

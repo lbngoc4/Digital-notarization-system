@@ -50,12 +50,12 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         string ipfsCid;
     }
 
-    uint256 public constant MAX_DID_LENGTH = 256;
-    uint256 public constant MAX_DOC_TYPE_LENGTH = 64;
-    uint256 public constant MAX_CID_LENGTH = 128;
-    uint256 public constant MAX_SIGNATURE_LENGTH = 512;
+    uint256 private constant MAX_DID_LENGTH = 256;
+    uint256 private constant MAX_DOC_TYPE_LENGTH = 64;
+    uint256 private constant MAX_CID_LENGTH = 128;
+    uint256 private constant MAX_SIGNATURE_LENGTH = 512;
     /// @notice Clock skew allowed between the off-chain video session and the chain
-    uint256 public constant TIME_TOLERANCE = 5 minutes;
+    uint256 private constant TIME_TOLERANCE = 5 minutes;
 
     NotarizationSBT public immutable sbtContract;
     IGroth16Verifier public immutable zkpVerifier;
@@ -80,8 +80,8 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
     /// @notice Built-in profile of the original single-citizen flow
     bytes32 public constant LEGACY_PROFILE = keccak256("LEGACY_SINGLE");
     bytes32 private constant LEGACY_PROFILE_HASH = keccak256("LEGACY_SINGLE@1");
-    uint256 public constant MAX_PARTIES = 16;
-    uint256 public constant MAX_ROLES = 8;
+    uint256 private constant MAX_PARTIES = 16;
+    uint256 private constant MAX_ROLES = 8;
     bytes32 private constant PARTY_SIGN_TYPEHASH =
         keccak256("PartySign(uint256 requestId,uint256 partyIndex,bytes32 docHash,bytes32 profileHash)");
 
@@ -101,6 +101,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         uint64 maxValidity; // longest allowed validity in seconds; 0 = no cap
         uint8 channels; // allowed channels as a bit mask: 1 << channel (0 in person, 1 direct electronic, 2 remote)
         bool sealedRecord; // the certificate token carries no type and no DID (a will)
+        uint32 minNotice; // seconds the case must stay open before the notary may seal it (a public notice); 0 = none
         RoleRule[] roles;
     }
 
@@ -132,6 +133,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         bytes32 profileHash;
         uint64 expiresAt; // 0 = does not expire
         uint8 channel; // how the case is conducted; checked against the profile when the case is opened
+        uint64 noticeEnd; // the notary cannot seal before this moment (0 = no notice period)
         uint8 partyCount;
         uint8 joinedCount;
         uint8 signedCount;
@@ -191,6 +193,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
     error AssetAlreadyInUse();
     error ChannelNotAllowed();
     error BadChannels();
+    error NoticeNotOver();
 
     modifier exists(uint256 requestId) {
         require(requests[requestId].id != 0, "Workflow: request does not exist");
@@ -234,7 +237,8 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         bool partySignatures,
         uint64 maxValidity,
         uint8 channels,
-        bool sealedRecord
+        bool sealedRecord,
+        uint32 minNotice
     ) external onlyRole(ADMIN_ROLE) {
         if (!(profileId != bytes32(0) && profileId != LEGACY_PROFILE)) revert BadProfileId();
         if (!(!_profiles[profileId].registered)) revert ProfileAlreadyRegistered();
@@ -253,6 +257,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         p.maxValidity = maxValidity;
         p.channels = channels;
         p.sealedRecord = sealedRecord;
+        p.minNotice = minNotice;
         for (uint256 i = 0; i < roles.length; i++) {
             if (!(roles[i].role != bytes32(0))) revert EmptyRole();
             if (!(roles[i].max >= 1 && roles[i].max >= roles[i].min)) revert BadRoleBounds();
@@ -322,6 +327,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
             profileHash: LEGACY_PROFILE_HASH,
             expiresAt: 0,
             channel: 2,
+            noticeEnd: 0,
             partyCount: 1,
             joinedCount: 1,
             signedCount: 0,
@@ -418,6 +424,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
             profileHash: profile.hash,
             expiresAt: expiresAt,
             channel: channel,
+            noticeEnd: profile.minNotice == 0 ? 0 : uint64(block.timestamp) + profile.minNotice,
             partyCount: uint8(invitees.length),
             joinedCount: 1,
             signedCount: 0,
@@ -588,6 +595,7 @@ contract NotarizationWorkflow is AccessControlDefaultAdminRules, Pausable, EIP71
         require(req.state == WorkflowState.VIDEO_VERIFIED, "Workflow: invalid state");
         require(msg.sender == req.notaryAddress, "Workflow: not the notary of this request");
         CaseInfo storage info = caseInfo[requestId];
+        if (!(block.timestamp >= info.noticeEnd)) revert NoticeNotOver();
         if (!(!info.partySignaturesRequired || info.signedCount == info.partyCount)) revert NotAllPartiesHaveSigned();
         require(caSignature.length > 0 && caSignature.length <= MAX_SIGNATURE_LENGTH, "Workflow: bad signature length");
         require(bytes(notaryDid).length > 0 && bytes(notaryDid).length <= MAX_DID_LENGTH, "Workflow: bad DID length");

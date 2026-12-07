@@ -233,6 +233,14 @@ export interface CaseView {
   urgent?: boolean;
   needsWitness?: boolean;
   checks?: CaseCheck[];
+  /** Cases with a public notice: when it ends, whether the commune confirmed it, what holds the case, complaints */
+  notice?: {
+    endsAt?: string | null;
+    confirmedAt?: string | null;
+    location?: string | null;
+    blocked: string | null;
+    complaints: { id: string; createdAt: string; resolvedAt?: string | null; outcome?: string | null; text?: string; contact?: string | null; note?: string | null }[];
+  } | null;
   pageCount?: number;
   parties: CaseParty[];
   profile?: { id: string; name: string; signing: 'SEQUENTIAL' | 'PARALLEL'; partySignatures: boolean; roles: { name: string; label: string; min: number; max: number }[]; requiredAttestations?: string[]; sealedRecord?: boolean };
@@ -258,6 +266,7 @@ export interface CaseProfileInfo {
   requiredAttestations?: string[];
   witnessRole?: string;
   urgentValidityDays?: number;
+  noticePeriodDays?: number;
 }
 
 /** A party's access to ONE case: the token and the party's own video room. */
@@ -353,6 +362,17 @@ export async function downloadSigningPhoto(caseId: string, position: number): Pr
 export const runCaseChecks = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/checks`, {})).data as { ok: boolean; problem: string | null; checks: CaseCheck[] };
 export const rejectCase = async (caseId: string, reason: string) => (await backendApi.post(`/api/cases/${caseId}/reject`, { reason })).data as CaseView;
 export const attestCase = async (caseId: string, kind: string, passed: boolean, note?: string) => (await backendApi.post(`/api/cases/${caseId}/attest`, { kind, passed, note })).data as CaseView;
+export interface PublicNotice {
+  id: string; profileName: string; subject: { label: string | null; ref: string | null }; partyCount: number; roles: string[];
+  state: string; refused: boolean; postedAt: string; endsAt: string | null; periodOver: boolean; confirmedAt: string | null;
+  location: string | null; openComplaints: number; onHold: boolean;
+}
+export const getPublicNotice = async (caseId: string) => (await backendApi.get(`/api/cases/${caseId}/notice`)).data as PublicNotice;
+export const fileComplaint = async (caseId: string, text: string, contact?: string) => (await backendApi.post(`/api/cases/${caseId}/notice/complaints`, { text, contact })).data;
+export const confirmNoticeAsCommune = async (caseId: string, key: string, location: string) =>
+  (await backendApi.post(`/api/cases/${caseId}/notice/confirm`, { location }, { headers: { 'x-commune-key': key } })).data as PublicNotice;
+export const resolveComplaint = async (caseId: string, complaintId: string, outcome: 'DISMISSED' | 'UPHELD', note: string) =>
+  (await backendApi.post(`/api/cases/${caseId}/notice/complaints/${complaintId}/resolve`, { outcome, note })).data as CaseView;
 export const sealCaseVideo = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/video-session`, {})).data;
 export const signCaseAsNotary = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/sign`, {})).data;
 export const mintCase = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/mint`, {})).data;

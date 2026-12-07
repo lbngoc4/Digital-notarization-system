@@ -317,3 +317,30 @@ Mỗi giai đoạn **kết thúc ở trạng thái chạy được và có test*
 - **Hạn 3 tháng của ca nguy cấp** theo kế hoạch/V2, **chưa đối chiếu lại văn bản luật** ở bước này; thời hạn lưu trữ di chúc **[Chưa có]** trong nguồn đã dùng (`retentionYears: 0` nghĩa là chưa xác định).
 - **Đổi chữ ký** `registerProfile` và `initiateCase` (và dạng của `caseInfo`): hợp đồng đã triển khai phải triển khai lại; profile POA và sale cần đăng ký lại (E2E tự làm).
 - Giao diện mới chưa thử trên trình duyệt.
+
+---
+
+## 13. Kết quả GĐ 5 (phân chia di sản)
+
+**Đã làm:** profile `INHERITANCE_DIVISION@1` (người thừa kế 2–8 người, ký song song, ký từng trang, kênh `IN_PERSON`/`E_DIRECT`, niêm yết 15 ngày).
+
+| Mục | Cách làm |
+|---|---|
+| Bước chờ trên chain (S5, phần ép được) | Profile đăng ký thêm `minNotice` (giây). `initiateCase` tính `noticeEnd = thời điểm mở + minNotice` và lưu trong `caseInfo`; `submitCASignature` **revert `NoticeNotOver`** trước mốc đó. Độ dài do profile quyết định, người gọi không rút ngắn được. Giờ so sánh là `block.timestamp`. |
+| Xác nhận của UBND (giả lập) | `POST /cases/:id/notice/confirm` cần khóa chung `COMMUNE_KEY` (header `x-commune-key`; môi trường dev mặc định `commune-demo`, production bắt buộc đặt). Token công chứng viên không thay được. Chưa xác nhận thì chưa ai ký. |
+| Khiếu nại | Bất kỳ ai gửi được (`POST /cases/:id/notice/complaints`, không cần tài khoản, có giới hạn tần suất). Khiếu nại còn mở **giữ ca**: bên ký và công chứng viên ký đều bị chặn (409). Công chứng viên quyết định: `DISMISSED` (ca đi tiếp, vẫn phải đợi hết hạn) hoặc `UPHELD` (từ chối ca, giải phóng khóa). Bên trong ca chỉ thấy có khiếu nại, không thấy nội dung. |
+| Danh sách người thừa kế | Tái dùng sổ giả lập: `assetRef` loại `ESTATE` (số giấy chứng tử), `ownerDids` là các người thừa kế ghi trong sổ. Khi đủ người, **mọi người thừa kế ghi trong sổ phải có mặt**; người không có trong sổ bị từ chối. Di sản đang tranh chấp (`RESTRAINED`) bị từ chối. Khóa on-chain theo giấy chứng tử (một di sản một công chứng). |
+| Trang niêm yết | `/notice/[id]` công khai: loại giao dịch, số giấy chứng tử, số người, hạn, đã xác nhận chưa, số khiếu nại đang chờ; **không có tên, DID hay ví**. Có ô gửi khiếu nại và ô "UBND (giả lập)". Trang công chứng viên có bảng khiếu nại với nút bác bỏ/chấp nhận. |
+| Hạn thực tế | Giờ của backend lấy từ đồng hồ chain (`chain.now()`), cùng nguồn với hợp đồng, nên E2E tua đồng hồ chain 15 ngày bằng `evm_increaseTime` mà không chờ. |
+
+**Kiểm thử:** hardhat 58 (thêm 1: niêm yết); backend jest 213 (thêm 7); E2E thêm `e2e-inheritance.ts` (một người thừa kế không thành ca; giấy chứng tử lạ và di sản tranh chấp bị từ chối; người thừa kế có trong sổ nhưng vắng mặt chặn ca; khiếu nại bị chấp nhận từ chối ca; chưa xác nhận, khóa sai, đang niêm yết, đang bị giữ đều chặn ký; sau 15 ngày hai người ký, công chứng viên ký, cấp chứng thư). `next build` qua. **Hợp đồng 24 412 byte (giới hạn 24 576, còn 164 byte)**: để vừa chỗ phải đổi các hằng số công khai (`MAX_*`, `TIME_TOLERANCE`) thành private.
+
+**Lệch kế hoạch / hạn chế:**
+- **Chỉ mốc thời gian được ép trên chain.** Xác nhận của UBND và việc giữ ca vì khiếu nại là **ở backend**: không còn chỗ trong hợp đồng cho `confirmNotice`/`raiseComplaint`/`ON_HOLD` (S5 đầy đủ). Một công chứng viên gọi thẳng hợp đồng vẫn bị chặn trước mốc hết hạn, nhưng **không bị chặn bởi khiếu nại hay chưa xác nhận**. Công chứng viên là bên được tin cậy ở điểm này.
+- **Thời hạn tính từ lúc mở ca**, không phải từ lúc UBND niêm yết; xác nhận chỉ chứng thực rằng đã niêm yết. Khiếu nại bị bác bỏ **không kéo dài** thời hạn.
+- **UBND và sổ quan hệ thừa kế đều giả lập** (khóa chung; JSON). Không kiểm giấy tờ quan hệ thật, chỉ khớp DID với danh sách trong sổ.
+- Một người thừa kế **không có trong sổ** vẫn bị từ chối khi sổ có ghi người thừa kế; khi sổ không ghi ai (tài sản mẫu), chỉ ghi `OWNER_UNVERIFIED`.
+- Không có vai riêng cho đại diện của người thừa kế đã mất/vắng mặt hay thừa kế thế vị; không có từ chối nhận di sản (C7).
+- Thời hạn lưu trữ **[Chưa có]** trong nguồn đã dùng (`retentionYears: 0`).
+- **Đổi chữ ký** `registerProfile` (thêm `minNotice`) và dạng `caseInfo` (thêm `noticeEnd`): hợp đồng đã triển khai phải triển khai lại.
+- Giao diện mới chưa thử trên trình duyệt.

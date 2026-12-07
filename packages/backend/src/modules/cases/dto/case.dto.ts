@@ -122,6 +122,37 @@ export class PartySignatureDto {
   pagesSignature?: string;
 }
 
+export class ComplaintDto {
+  @IsString()
+  @MinLength(10)
+  @MaxLength(2000)
+  text: string;
+
+  /** How the notary can reach the person */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  contact?: string;
+}
+
+export class ResolveComplaintDto {
+  @IsIn(['DISMISSED', 'UPHELD'])
+  outcome: 'DISMISSED' | 'UPHELD';
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(1000)
+  note: string;
+}
+
+export class ConfirmNoticeDto {
+  /** Where the notice was posted (the commune's board, its web page) */
+  @IsString()
+  @MinLength(3)
+  @MaxLength(200)
+  location: string;
+}
+
 export class AttestDto {
   /** What the notary states: CAPACITY or FREE_WILL (the profile lists the ones it requires) */
   @IsString()

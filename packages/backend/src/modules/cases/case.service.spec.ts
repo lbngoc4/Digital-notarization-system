@@ -46,6 +46,7 @@ function setup() {
   const events = new FakeRepo<any>();
   const evidenceRepo = new FakeRepo<any>();
   const checksRepo = new FakeRepo<any>();
+  const complaintsRepo = new FakeRepo<any>();
   const registry: any = { lookup: jest.fn((key: string) => ({ found: true, record: { key, description: 'd', status: 'CLEAR', ownerDids: [] }, source: 'SIMULATED_REGISTRY', checkedAt: 'now' })) };
   const chain: any = {
     isConnected: true,
@@ -57,6 +58,7 @@ function setup() {
     mintNotarization: jest.fn(async () => ({ tokenId: '5', txHash: 'tx' })),
     getSigningDomain: jest.fn(async () => DOMAIN),
     getCaseInfo: jest.fn(async () => ({ partiesRoot: '' })),
+    now: jest.fn(async () => Math.floor(Date.now() / 1000)),
   };
   const sessions: any = {
     seal: jest.fn(async (room: string) => ({ videoSessionHash: '0x' + createHash('sha256').update(room).digest('hex'), startedAtUnix: 100, endedAtUnix: 200 })),
@@ -82,8 +84,8 @@ function setup() {
     get: jest.fn(async (_c: string, ctx: string) => stored.get(ctx)),
   };
   const profiles: any = { list: () => [], ensureRegistered: jest.fn(async () => undefined) };
-  const svc = new CaseService(cases as any, parties as any, signatures as any, events as any, chain, sessions, pki, identity, zkp, citizenAuth, auth, storage, profiles, evidenceRepo as any, registry, checksRepo as any);
-  return { svc, cases, parties, signatures, events, evidenceRepo, checksRepo, registry, chain, sessions, pki, identity, zkp, citizenAuth, profiles, storage };
+  const svc = new CaseService(cases as any, parties as any, signatures as any, events as any, chain, sessions, pki, identity, zkp, citizenAuth, auth, storage, profiles, evidenceRepo as any, registry, checksRepo as any, complaintsRepo as any);
+  return { svc, cases, parties, signatures, events, evidenceRepo, checksRepo, complaintsRepo, registry, chain, sessions, pki, identity, zkp, citizenAuth, profiles, storage };
 }
 
 let n = 0;
@@ -946,5 +948,135 @@ describe('a will: channel, witness, urgent period, notary statements, sealed rec
     expect(out.case.profileId).toBeNull();
     expect(out.case.parties).toEqual([]);
     expect(JSON.stringify(out)).not.toMatch(/did:key:zAlice/);
+  });
+});
+
+describe('inheritance: public notice, commune, complaints, heirs', () => {
+  let INH_DOC: Buffer; // a real one-page PDF: the profile signs page by page
+  beforeAll(async () => {
+    const { PDFDocument } = require('pdf-lib');
+    const d = await PDFDocument.create();
+    d.addPage().drawText('division of the estate');
+    INH_DOC = Buffer.from(await d.save());
+  });
+  const DAY = 86_400;
+  const inhDto = (over: any = {}) => createDto({
+    profileId: 'INHERITANCE_DIVISION',
+    docHash: '0x' + createHash('sha256').update(INH_DOC).digest('hex'),
+    docName: 'division.pdf',
+    assetRef: 'ct100001',
+    parties: [{ role: 'HEIR', address: alice.address }, { role: 'HEIR', address: bob.address }],
+    ...over,
+  });
+  const lookupAs = (ctx: ReturnType<typeof setup>, rec: any) =>
+    ctx.registry.lookup.mockImplementation((key: string) => ({ found: !!rec, record: rec && { key, description: 'd', ownerDids: [], ...rec }, source: 'SIMULATED_REGISTRY', checkedAt: 'now' }));
+  const clock = (ctx: ReturnType<typeof setup>, atSeconds: { now: number }) => ctx.chain.now.mockImplementation(async () => atSeconds.now);
+
+  /** An open case whose notice ends at `end` (chain seconds); both heirs joined, video sealed, document stored. */
+  async function ready(ctx: ReturnType<typeof setup>, end: number) {
+    ctx.chain.getCaseInfo.mockResolvedValue({ partiesRoot: '', noticeEnd: end });
+    const opened: any = await ctx.svc.createCase(inhDto() as any);
+    const room = (a: string) => ctx.parties.rows.find((p) => p.address === a).videoRoomId;
+    await ctx.svc.joinCase(opened.id, { ...evidence({ citizenDid: 'did:key:zBob', vc: { credentialSubject: { id: 'did:key:zBob' } } }), citizenAddress: bob.address } as any);
+    await ctx.svc.recordVideoSession(opened.id, notary);
+    await ctx.svc.storeDocument(opened.id, { buffer: INH_DOC }, asParty(opened, alice, room));
+    return { id: opened.id, a: asParty(opened, alice, room) };
+  }
+  const trySign = async (ctx: ReturnType<typeof setup>, id: string, a: any) => ctx.svc.submitPartySignature(id, await sign(alice as any, ctx, id, a), a).then(() => 'signed', (e: any) => String(e.message));
+
+  it('takes the end of the notice from the contract, and runs the heirs through the registry like owners', async () => {
+    const ctx = setup();
+    const end = Math.floor(Date.now() / 1000) + 15 * DAY;
+    ctx.chain.getCaseInfo.mockResolvedValue({ partiesRoot: '', noticeEnd: end });
+    const res: any = await ctx.svc.createCase(inhDto() as any);
+    expect(new Date(res.noticeEndsAt).getTime()).toBe(end * 1000);
+    expect(ctx.registry.lookup).toHaveBeenCalledWith('ESTATE:CT100001');
+    expect(res.notice.confirmedAt).toBeFalsy();
+  });
+
+  it('refuses an unknown death certificate, an estate in dispute, and a heir who is not recorded or left out', async () => {
+    const a = setup();
+    lookupAs(a, null);
+    await expect(a.svc.createCase(inhDto() as any)).rejects.toThrow(/death certificate is not in the/);
+    const b = setup();
+    lookupAs(b, { status: 'RESTRAINED', note: 'court' });
+    await expect(b.svc.createCase(inhDto() as any)).rejects.toThrow(/restrained/);
+    const c = setup();
+    lookupAs(c, { status: 'CLEAR', ownerDids: ['did:key:zSomeoneElse'] });
+    await expect(c.svc.createCase(inhDto() as any)).rejects.toThrow(/not a recorded heir/);
+    const d = setup();
+    lookupAs(d, { status: 'CLEAR', ownerDids: ['did:key:zAlice', 'did:key:zBob', 'did:key:zCarol'] });
+    const opened: any = await d.svc.createCase(inhDto() as any);
+    d.chain.getCaseInfo.mockResolvedValue({ partiesRoot: '', noticeEnd: 0 });
+    await expect(d.svc.joinCase(opened.id, { ...evidence({ citizenDid: 'did:key:zBob', vc: { credentialSubject: { id: 'did:key:zBob' } } }), citizenAddress: bob.address } as any).then(() => d.svc.runChecks(opened.id, notary))).resolves.toMatchObject({ ok: false });
+  });
+
+  it('the commune key is needed; confirming twice is refused', async () => {
+    const ctx = setup();
+    const { id } = await ready(ctx, 0);
+    await expect(ctx.svc.confirmNotice(id, 'wrong', 'board')).rejects.toThrow(/key is wrong/);
+    const res: any = await ctx.svc.confirmNotice(id, 'commune-demo', 'The commune board');
+    expect(res.location).toBe('The commune board');
+    expect(res.confirmedAt).toBeTruthy();
+    await expect(ctx.svc.confirmNotice(id, 'commune-demo', 'again')).rejects.toThrow(/already/);
+  });
+
+  it('nobody signs before the commune confirms and the period is over; then signing is open', async () => {
+    const ctx = setup();
+    const t = { now: 1_000_000 };
+    clock(ctx, t);
+    const { id, a } = await ready(ctx, t.now + 15 * DAY);
+    expect(await trySign(ctx, id, a)).toMatch(/not been confirmed by the commune/);
+    await ctx.svc.confirmNotice(id, 'commune-demo', 'board');
+    expect(await trySign(ctx, id, a)).toMatch(/notice period runs until/);
+    t.now += 15 * DAY - 1;
+    expect(await trySign(ctx, id, a)).toMatch(/notice period runs until/);
+    t.now += 2;
+    expect(await trySign(ctx, id, a)).not.toMatch(/notice|commune|hold/); // it goes on to the page acknowledgements
+  });
+
+  it('a complaint holds the case until the notary decides it; "dismissed" lets it go on, "upheld" refuses the case', async () => {
+    const ctx = setup();
+    const t = { now: 1_000_000 };
+    clock(ctx, t);
+    const { id, a } = await ready(ctx, t.now - 1);
+    await ctx.svc.confirmNotice(id, 'commune-demo', 'board');
+    const filed: any = await ctx.svc.complain(id, 'My brother is also an heir and was not told.', 'phone 0900');
+    expect(await trySign(ctx, id, a)).toMatch(/on hold: 1 complaint/);
+    const pub: any = await ctx.svc.publicNotice(id);
+    expect(pub.onHold).toBe(true);
+    expect(JSON.stringify(pub)).not.toMatch(/did:key|0x[0-9a-f]{40}|brother|0900/);
+    await expect(ctx.svc.resolveComplaint(id, 'nope', 'DISMISSED', 'no grounds at all', notary)).rejects.toThrow(/not found/);
+    await ctx.svc.resolveComplaint(id, filed.id, 'DISMISSED', 'He was informed in writing already.', notary);
+    await expect(ctx.svc.resolveComplaint(id, filed.id, 'DISMISSED', 'again please', notary)).rejects.toThrow(/decided already/);
+    expect(await trySign(ctx, id, a)).not.toMatch(/hold/);
+
+    const second = setup();
+    clock(second, t);
+    const r = await ready(second, t.now - 1);
+    const f2: any = await second.svc.complain(r.id, 'An heir was left out of this division.');
+    const out: any = await second.svc.resolveComplaint(r.id, f2.id, 'UPHELD', 'An heir was indeed left out.', notary);
+    expect(out.rejected).toBe(true);
+    expect(out.rejectReason).toMatch(/complaint against the notice was upheld/);
+    await expect(second.svc.complain(r.id, 'one more complaint here')).rejects.toThrow(/refused this case/);
+  });
+
+  it('the notary sees what a complaint says; a party sees only that there is one', async () => {
+    const ctx = setup();
+    const { id, a } = await ready(ctx, 0);
+    await ctx.svc.complain(id, 'A relative was left out of the list.', 'phone 0900');
+    const forNotary: any = await ctx.svc.getCase(id, { notary });
+    const forParty: any = await ctx.svc.getCase(id, a);
+    expect(forNotary.notice.complaints[0].text).toMatch(/relative/);
+    expect(forParty.notice.complaints[0].text).toBeUndefined();
+    expect(forParty.notice.blocked).toMatch(/on hold/);
+  });
+
+  it('a transaction with no notice has no complaints, no commune, no public notice', async () => {
+    const ctx = setup();
+    const opened: any = await ctx.svc.createCase(createDto() as any);
+    await expect(ctx.svc.complain(opened.id, 'a complaint about nothing')).rejects.toThrow(/no public notice/);
+    await expect(ctx.svc.confirmNotice(opened.id, 'commune-demo', 'board')).rejects.toThrow(/no public notice/);
+    await expect(ctx.svc.publicNotice(opened.id)).rejects.toThrow(/no public notice/);
   });
 });

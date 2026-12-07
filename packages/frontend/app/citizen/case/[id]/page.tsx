@@ -147,6 +147,12 @@ export default function CasePage() {
             {me && <span className="text-sm text-text-secondary">You are: <strong>{roleLabel(view, me.role)}</strong></span>}
           </div>
           <p className="text-sm text-text-secondary">{view ? caseStateLabel(view.state) : 'Loading…'}</p>
+          {view?.notice && (
+            <p className="text-xs text-text-secondary mt-1">
+              Public notice until {view.notice.endsAt ? new Date(view.notice.endsAt).toLocaleDateString('en-US') : '—'}. {view.notice.blocked ? `Waiting: ${view.notice.blocked}.` : 'Signing is open.'}{' '}
+              <a href={`/notice/${view.id}`} className="underline">See the notice</a>
+            </p>
+          )}
           {view?.assetRef && <p className="text-xs text-text-secondary mt-1">Asset <span className="font-mono">{view.assetRef}</span> is locked for this case.</p>}
           {view?.rejected && (
             <div role="alert" className="mt-3 flex gap-2 p-3 rounded-lg border border-status-error/40 bg-status-error/10 text-status-error text-sm">

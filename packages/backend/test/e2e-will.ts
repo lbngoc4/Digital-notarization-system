@@ -98,7 +98,7 @@ async function main() {
   const wf = new ethers.Contract(dep.contracts.NotarizationWorkflow, [
     'error ChannelNotAllowed()',
     'function initiateCase(bytes32 profileId, bytes32 docHash, bytes32 assetKey, uint8 channel, uint64 expiresAt, tuple(address wallet, bytes32 role)[] invitees, string openerDid, tuple(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) proof) returns (uint256)',
-    'function caseInfo(uint256) view returns (bytes32 profileId, bytes32 profileHash, uint64 expiresAt, uint8 channel, uint8 partyCount, uint8 joinedCount, uint8 signedCount, bool partySignaturesRequired, bytes32 partiesRoot)',
+    'function caseInfo(uint256) view returns (bytes32 profileId, bytes32 profileHash, uint64 expiresAt, uint8 channel, uint64 noticeEnd, uint8 partyCount, uint8 joinedCount, uint8 signedCount, bool partySignaturesRequired, bytes32 partiesRoot)',
   ], provider);
   const emptyProof = { pA: [0, 0], pB: [[0, 0], [0, 0]], pC: [0, 0], pubSignals: [0, 0, 0, 0, 0, 0, 0] };
   let reverted = '';

@@ -190,7 +190,7 @@ export default function NewCase() {
               <label className="block">
                 <span className="text-sm text-text-secondary">{profile.assetRef.label}</span>
                 <input value={assetRef} onChange={(e) => setAssetRef(e.target.value)} maxLength={40} placeholder="e.g. BD100001" className="input w-full mt-1 font-mono text-sm" />
-                <span className="text-xs text-text-secondary">The registry is checked and the asset is locked while this case is open. Demo assets: BD100001, BD100002 (clear), BD200001 (restrained), BD200002 (mortgaged).</span>
+                <span className="text-xs text-text-secondary">The registry is checked and the asset is locked while this case is open. {profile.assetRef.kind === 'ESTATE' ? 'Demo certificates: CT100001 (clear), CT200001 (court case).' : 'Demo assets: BD100001, BD100002 (clear), BD200001 (restrained), BD200002 (mortgaged).'}</span>
               </label>
             )}
 

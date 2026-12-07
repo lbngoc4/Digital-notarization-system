@@ -28,6 +28,8 @@ const SEED: AssetRecord[] = [
   { key: 'LAND:BD100001', description: 'Căn hộ 12A, chung cư Demo, TP. Hồ Chí Minh', status: 'CLEAR', ownerDids: [] },
   { key: 'LAND:BD100002', description: 'Thửa đất 45, tờ bản đồ 7, Quận Demo', status: 'CLEAR', ownerDids: [] },
   { key: 'LAND:BD200001', description: 'Thửa đất 12, tờ bản đồ 3 (đang bị ngăn chặn)', status: 'RESTRAINED', note: 'Cơ quan thi hành án đang kê biên (giả lập)', ownerDids: [] },
+  { key: 'ESTATE:CT100001', description: 'Di sản của người đã mất (giấy chứng tử giả lập CT100001)', status: 'CLEAR', ownerDids: [] },
+  { key: 'ESTATE:CT200001', description: 'Di sản đang có tranh chấp thừa kế (giả lập)', status: 'RESTRAINED', note: 'Tòa án đang thụ lý vụ việc tranh chấp thừa kế (giả lập)', ownerDids: [] },
   { key: 'LAND:BD200002', description: 'Nhà phố 8 đường Demo (đang thế chấp)', status: 'MORTGAGED', note: 'Đang thế chấp tại ngân hàng Demo (giả lập)', ownerDids: [] },
 ];
 

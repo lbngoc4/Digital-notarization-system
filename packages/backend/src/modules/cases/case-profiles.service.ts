@@ -49,6 +49,7 @@ export class CaseProfilesService implements OnApplicationBootstrap {
           maxValidity: p.maxValidityDays * 86400,
           channels: channelMask(p.channels),
           sealedRecord: !!p.sealedRecord,
+          minNotice: (p.noticePeriodDays ?? 0) * 86400,
         });
         this.logger.log(`Registered profile ${p.id}@${p.version} on-chain`);
         onChain = await this.chain.getProfile(key);
@@ -60,7 +61,8 @@ export class CaseProfilesService implements OnApplicationBootstrap {
         onChain.partySignatures === p.partySignatures &&
         onChain.maxValidity === BigInt(p.maxValidityDays * 86400) &&
         onChain.channels === channelMask(p.channels) &&
-        onChain.sealedRecord === !!p.sealedRecord;
+        onChain.sealedRecord === !!p.sealedRecord &&
+        onChain.minNotice === (p.noticePeriodDays ?? 0) * 86400;
       if (!same) {
         throw new ServiceUnavailableException(
           `The rules of ${p.id}@${p.version} on the chain differ from the configured ones: a changed profile needs a new version`,

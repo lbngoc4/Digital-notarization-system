@@ -94,6 +94,17 @@ export class CaseEntity {
   @Column({ type: 'boolean', default: false })
   urgent: boolean;
 
+  /** End of the public notice (read from the contract, which will not let the notary seal before it) */
+  @Column({ type: 'datetime', nullable: true })
+  noticeEndsAt: Date | null;
+
+  /** The (simulated) commune confirmed the notice was posted */
+  @Column({ type: 'datetime', nullable: true })
+  noticeConfirmedAt: Date | null;
+
+  @Column({ nullable: true })
+  noticeLocation: string;
+
   /** A witness is required (e.g. the testator cannot read or sign) */
   @Column({ type: 'boolean', default: false })
   needsWitness: boolean;
@@ -296,4 +307,38 @@ export class CaseEventEntity {
   at: Date;
 }
 
-export const CASE_ENTITIES = [CaseEntity, CasePartyEntity, CaseSignatureEntity, CaseEventEntity, CaseEvidenceEntity, CaseCheckEntity];
+/** A complaint against a public notice (anyone may file one). An open one holds the case. */
+@Entity('case_complaints')
+export class CaseComplaintEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Index('IDX_case_complaints_caseId')
+  @Column()
+  caseId: string;
+
+  @Column({ type: 'text' })
+  text: string;
+
+  /** How the notary can reach the person (free text) */
+  @Column({ nullable: true })
+  contact: string;
+
+  @Column({ type: 'datetime', nullable: true })
+  resolvedAt: Date | null;
+
+  /** DISMISSED (the notice goes on) | UPHELD (the case is refused) */
+  @Column({ nullable: true })
+  outcome: string;
+
+  @Column({ type: 'text', nullable: true })
+  note: string;
+
+  @Column({ nullable: true })
+  resolvedBy: string;
+
+  @CreateDateColumn()
+  createdAt: Date;
+}
+
+export const CASE_ENTITIES = [CaseEntity, CasePartyEntity, CaseSignatureEntity, CaseEventEntity, CaseEvidenceEntity, CaseCheckEntity, CaseComplaintEntity];

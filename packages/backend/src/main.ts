@@ -30,7 +30,7 @@ async function bootstrap() {
   app.enableCors({
     origin: allowedOrigins(),
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-commune-key'],
   });
 
   // WebSocket adapter

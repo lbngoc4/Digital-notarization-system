@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useRequireNotary } from '@/lib/useRequireNotary';
-import { CaseView, attestCase, downloadCaseDocument, downloadSigningPhoto, getCase, getStoredNotary, mintCase, rejectCase, runCaseChecks, sealCaseVideo, signCaseAsNotary } from '@/lib/api';
+import { CaseView, attestCase, downloadCaseDocument, resolveComplaint, downloadSigningPhoto, getCase, getStoredNotary, mintCase, rejectCase, runCaseChecks, sealCaseVideo, signCaseAsNotary } from '@/lib/api';
 import { VideoCall } from '@/components/VideoCall';
 import { apiMessage, caseStateLabel, roleLabel, shortAddr } from '@/lib/caseLabels';
 import { AlertTriangle, CheckCircle2, Clock, Download, Loader2 } from 'lucide-react';
@@ -21,6 +21,7 @@ export default function NotaryCase() {
   const [refusing, setRefusing] = useState(false);
   const [checkBusy, setCheckBusy] = useState(false);
   const [checkNote, setCheckNote] = useState('');
+  const [complaintNote, setComplaintNote] = useState<Record<string, string>>({});
   const [noKind, setNoKind] = useState(''); // the statement the notary is about to refuse on
   const [noReason, setNoReason] = useState('');
   const alive = useRef(true);
@@ -87,6 +88,16 @@ export default function NotaryCase() {
       await refresh();
     } catch (e) {
       setError(apiMessage(e, 'The statement could not be recorded.'));
+    }
+  };
+
+  const decide = async (cid: string, outcome: 'DISMISSED' | 'UPHELD') => {
+    setError('');
+    try {
+      await resolveComplaint(id, cid, outcome, (complaintNote[cid] ?? '').trim());
+      await refresh();
+    } catch (e) {
+      setError(apiMessage(e, 'The decision could not be recorded.'));
     }
   };
 
@@ -203,6 +214,33 @@ export default function NotaryCase() {
               {checkNote && <span className="text-sm">{checkNote}</span>}
             </div>
           )}
+        </div>
+      )}
+
+      {view?.notice && (
+        <div className="glass-card rounded-xl p-5 space-y-3">
+          <h2 className="font-bold">Public notice</h2>
+          <p className="text-sm">
+            Ends {view.notice.endsAt ? new Date(view.notice.endsAt).toLocaleString() : '—'} · {view.notice.confirmedAt ? `confirmed by the commune (${view.notice.location})` : 'not confirmed by the commune yet'} ·{' '}
+            <a href={`/notice/${view.id}`} className="underline">open the public page</a>
+          </p>
+          {view.notice.blocked && <p className="text-sm text-status-warning">Holding the case: {view.notice.blocked}</p>}
+          {view.notice.complaints.map((x) => (
+            <div key={x.id} className="border border-border-default rounded-lg p-3 space-y-2 text-sm">
+              <p>{x.text}{x.contact ? <span className="text-text-secondary"> · {x.contact}</span> : null}</p>
+              {x.resolvedAt ? (
+                <p className="text-text-secondary">Decided: {x.outcome?.toLowerCase()}{x.note ? ` · ${x.note}` : ''}</p>
+              ) : (
+                <>
+                  <textarea value={complaintNote[x.id] ?? ''} onChange={(e) => setComplaintNote({ ...complaintNote, [x.id]: e.target.value })} rows={2} maxLength={1000} className="input w-full" placeholder="Your reasons (at least 10 characters)" />
+                  <div className="flex gap-2">
+                    <button disabled={(complaintNote[x.id] ?? '').trim().length < 10} onClick={() => decide(x.id, 'DISMISSED')} className="btn-secondary text-sm">Dismiss: the notice goes on</button>
+                    <button disabled={(complaintNote[x.id] ?? '').trim().length < 10} onClick={() => decide(x.id, 'UPHELD')} className="btn-primary text-sm">Uphold: refuse the case</button>
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
         </div>
       )}
 

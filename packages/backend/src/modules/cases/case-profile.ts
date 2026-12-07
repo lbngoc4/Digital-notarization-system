@@ -63,6 +63,11 @@ export interface CaseProfile {
   witnessRole?: string;
   /** When the case is marked urgent (testator in danger of death) the certificate is valid for this many days only */
   urgentValidityDays?: number;
+  /**
+   * A public notice before the notary may seal: this many days after the case is opened (the contract enforces it,
+   * counting from the opening), a confirmation that it was posted, and no open complaint.
+   */
+  noticePeriodDays?: number;
   /** Years the record must be kept (informative: storage policy is not enforced yet) */
   retentionYears: number;
 }
@@ -125,6 +130,24 @@ export const CASE_PROFILES: CaseProfile[] = [
     witnessRole: 'WITNESS',
     urgentValidityDays: 90,
     retentionYears: 0, // [Chưa có] the sources consulted give no retention period for a will
+  },
+  {
+    id: 'INHERITANCE_DIVISION',
+    version: 1,
+    name: 'INHERITANCE_DIVISION',
+    description: 'Văn bản thỏa thuận phân chia di sản: mọi người thừa kế cùng ký, sau thời hạn niêm yết 15 ngày; khiếu nại trong thời hạn niêm yết làm tạm dừng ca.',
+    legalBasis: ['Luật Công chứng 2024, Điều 59 (công chứng văn bản thỏa thuận phân chia di sản)', 'NĐ 104/2025/NĐ-CP, Điều 44 (niêm yết)'],
+    roles: [{ name: 'HEIR', label: 'Người thừa kế', min: 2, max: 8 }],
+    signing: 'PARALLEL',
+    partySignatures: true,
+    maxValidityDays: 0,
+    channels: ['IN_PERSON', 'E_DIRECT'],
+    requiredDocuments: ['Giấy chứng tử của người để lại di sản', 'Giấy tờ chứng minh quan hệ với người để lại di sản', 'Giấy tờ về di sản'],
+    assetRef: { kind: 'ESTATE', label: 'Số giấy chứng tử của người để lại di sản', ownerRoles: ['HEIR'] },
+    externalChecks: ['DEATH_CERT', 'KINSHIP'],
+    signPerPage: true,
+    noticePeriodDays: 15,
+    retentionYears: 0, // [Chưa có] the sources consulted give no retention period
   },
 ];
 

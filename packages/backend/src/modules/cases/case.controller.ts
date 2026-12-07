@@ -4,7 +4,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { NotaryGuard } from '../auth/notary.guard';
 import { ParticipantGuard } from '../auth/participant.guard';
 import { CaseService } from './case.service';
-import { AttestDto, CreateCaseDto, JoinCaseDto, PartySignatureDto, RejectCaseDto } from './dto/case.dto';
+import { AttestDto, ComplaintDto, ConfirmNoticeDto, CreateCaseDto, ResolveComplaintDto, JoinCaseDto, PartySignatureDto, RejectCaseDto } from './dto/case.dto';
 
 const actorOf = (req: any) => ({ notary: req.notary, citizen: req.citizen });
 
@@ -27,6 +27,28 @@ export class CaseController {
   @Get('verify/:certificateNumber')
   verify(@Param('certificateNumber') n: string) {
     return this.cases.verify(n);
+  }
+
+  /** The public notice of a case (no names): what it is about, when it ends, whether it is confirmed, complaints open */
+  @Get(':id/notice')
+  notice(@Param('id') id: string) {
+    return this.cases.publicNotice(id);
+  }
+
+  /** Anyone may object during the notice (an heir who was left out, for example). An open complaint holds the case. */
+  @Post(':id/notice/complaints')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  complain(@Param('id') id: string, @Body() body: ComplaintDto) {
+    return this.cases.complain(id, body.text, body.contact);
+  }
+
+  /** The SIMULATED commune confirms the notice was posted. Needs the commune key (header x-commune-key). */
+  @Post(':id/notice/confirm')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  confirmNotice(@Param('id') id: string, @Body() body: ConfirmNoticeDto, @Req() req: any) {
+    return this.cases.confirmNotice(id, String(req.headers['x-commune-key'] ?? ''), body.location);
   }
 
   @Get('list')
@@ -99,6 +121,14 @@ export class CaseController {
   @HttpCode(HttpStatus.OK)
   runChecks(@Param('id') id: string, @Req() req: any) {
     return this.cases.runChecks(id, req.notary);
+  }
+
+  /** Decide a complaint: dismissed (the notice goes on) or upheld (the case is refused) */
+  @Post(':id/notice/complaints/:complaintId/resolve')
+  @UseGuards(NotaryGuard)
+  @HttpCode(HttpStatus.OK)
+  resolveComplaint(@Param('id') id: string, @Param('complaintId') cid: string, @Body() body: ResolveComplaintDto, @Req() req: any) {
+    return this.cases.resolveComplaint(id, cid, body.outcome, body.note, req.notary);
   }
 
   /** The notary states that the person has capacity / acts freely. A "no" refuses the case (Điều 42(2) Luật CC). */
