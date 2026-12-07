@@ -1,0 +1,152 @@
+'use client';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useParams } from 'next/navigation';
+import Link from 'next/link';
+import { useRequireNotary } from '@/lib/useRequireNotary';
+import { CaseView, downloadCaseDocument, getCase, getStoredNotary, mintCase, sealCaseVideo, signCaseAsNotary } from '@/lib/api';
+import { VideoCall } from '@/components/VideoCall';
+import { apiMessage, caseStateLabel, roleLabel, shortAddr } from '@/lib/caseLabels';
+import { AlertTriangle, CheckCircle2, Clock, Download, Loader2 } from 'lucide-react';
+
+/** The notary's page for one multi-party case: a separate video check per party, then seal and mint. */
+export default function NotaryCase() {
+  const { id } = useParams() as { id: string };
+  const { notary, ready } = useRequireNotary();
+  const [view, setView] = useState<CaseView | null>(null);
+  const [room, setRoom] = useState<string | null>(null); // the party whose room is open
+  const [busy, setBusy] = useState<'' | 'seal' | 'sign' | 'mint'>('');
+  const [error, setError] = useState('');
+  const alive = useRef(true);
+
+  const refresh = useCallback(async () => {
+    try {
+      const c = await getCase(id);
+      if (alive.current) setView(c);
+    } catch {
+      /* retried */
+    }
+  }, [id]);
+  useEffect(() => {
+    alive.current = true;
+    refresh();
+    const t = setInterval(refresh, 3000);
+    return () => { alive.current = false; clearInterval(t); };
+  }, [refresh]);
+
+  const run = async (kind: 'seal' | 'sign' | 'mint', action: () => Promise<any>) => {
+    setBusy(kind);
+    setError('');
+    try {
+      await action();
+      await refresh();
+    } catch (e) {
+      setError(apiMessage(e, 'This action could not be completed. Please try again.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const download = async () => {
+    try {
+      const blob = await downloadCaseDocument(id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = view?.docName || 'document';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(apiMessage(e, 'The document could not be downloaded.'));
+    }
+  };
+
+  if (!ready) return null;
+  const allJoined = !!view?.parties.every((p) => p.status === 'JOINED');
+  const allSigned = !!view && view.signedCount === view.parties.length;
+  const needsSigs = view?.profile?.partySignatures;
+  const openRoom = view?.parties.find((p) => p.videoRoomId === room);
+
+  return (
+    <div className="flex-1 container mx-auto px-4 py-8 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <Link href="/notary/dashboard" className="text-sm text-text-secondary underline">← Dashboard</Link>
+          <h1 className="text-2xl font-bold mt-1">{view?.profile?.name.replace(/_/g, ' ').toLowerCase()} · {view?.docName}</h1>
+          <p className="text-sm text-text-secondary">{view ? caseStateLabel(view.state) : 'Loading…'}</p>
+        </div>
+        {view?.ipfsCid && <button onClick={download} className="btn-secondary text-sm"><Download className="w-4 h-4" /> Download the document</button>}
+      </div>
+
+      <div className="glass-card rounded-xl p-5">
+        <h2 className="font-bold mb-3">Parties ({view?.parties.filter((p) => p.status === 'JOINED').length ?? 0} of {view?.parties.length ?? 0} joined, {view?.signedCount ?? 0} signed)</h2>
+        <ul className="divide-y divide-border-default">
+          {view?.parties.map((p) => (
+            <li key={p.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+              <div>
+                <p className="font-medium">{roleLabel(view, p.role)}</p>
+                <p className="font-mono text-xs text-text-secondary">{shortAddr(p.address)} {p.did ? '· ' + p.did.slice(0, 28) + '…' : ''}</p>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className={p.signed ? 'text-status-success flex items-center gap-1' : 'text-text-secondary flex items-center gap-1'}>
+                  {p.signed ? <><CheckCircle2 className="w-4 h-4" /> signed</> : p.status === 'JOINED' ? 'joined' : <><Clock className="w-4 h-4" /> not joined</>}
+                </span>
+                {view.state === 'INITIATED' && p.status === 'JOINED' && (
+                  <button onClick={() => setRoom(room === p.videoRoomId ? null : p.videoRoomId)} className="btn-secondary text-xs px-3 py-1.5">
+                    {room === p.videoRoomId ? 'Leave this room' : 'Open video room'}
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {openRoom && (
+        <div className="glass-card rounded-xl overflow-hidden">
+          <div className="px-5 py-3 border-b border-border-default text-sm">Video check: {roleLabel(view, openRoom.role)} (each party has their own session)</div>
+          <div className="p-5">
+            <VideoCall key={openRoom.videoRoomId} roomId={openRoom.videoRoomId} role="notary" userAddress={notary?.address || ''} userDid={notary?.did || ''} authToken={getStoredNotary()?.token} />
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className="flex gap-2 p-3 rounded-lg border border-status-error/40 bg-status-error/10 text-status-error text-sm">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" /><span>{error}</span>
+        </div>
+      )}
+
+      <div className="glass-card rounded-xl p-5 space-y-3">
+        <h2 className="font-bold">Your steps</h2>
+        {view?.state === 'INITIATED' && (
+          <>
+            <p className="text-sm text-text-secondary">Meet every party in their own room, then seal all the sessions at once. Sealing needs every party to have joined and each session to be long enough.</p>
+            <button disabled={!allJoined || busy !== ''} onClick={() => run('seal', () => sealCaseVideo(id))} className="btn-primary">
+              {busy === 'seal' ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Seal the verification of all parties
+            </button>
+          </>
+        )}
+        {view?.state === 'VIDEO_VERIFIED' && (
+          <>
+            <p className="text-sm text-text-secondary">
+              {needsSigs ? 'The parties are signing the document. You can seal once every party has signed.' : 'You can seal the case.'}{!view.ipfsCid ? ' The document has not been uploaded yet.' : ''}
+            </p>
+            <button disabled={(needsSigs && !allSigned) || !view.ipfsCid || busy !== ''} onClick={() => run('sign', () => signCaseAsNotary(id))} className="btn-primary">
+              {busy === 'sign' ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Sign as notary
+            </button>
+          </>
+        )}
+        {view?.state === 'SIGNED_CA' && (
+          <button disabled={busy !== ''} onClick={() => run('mint', () => mintCase(id))} className="btn-primary">
+            {busy === 'mint' ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Issue the certificate
+          </button>
+        )}
+        {view?.state === 'NOTARIZED_MINTED' && (
+          <p className="text-sm">
+            Certificate <strong>{view.certificateNumber}</strong> issued. <Link href={`/verify?q=${encodeURIComponent(view.certificateNumber || '')}`} className="underline">Verify it</Link>
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}

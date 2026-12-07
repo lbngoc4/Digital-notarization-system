@@ -12,6 +12,7 @@ import { Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { NotarizationRequestEntity } from '../../entities/notarization-request.entity';
+import { CasePartyEntity } from '../../entities/case.entity';
 import { AuthService } from '../auth/auth.service';
 import { Role, SessionService } from '../session/session.service';
 import { allowedOrigins } from '../../config/security';
@@ -53,6 +54,7 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
 
   constructor(
     @InjectRepository(NotarizationRequestEntity) private requestRepo: Repository<NotarizationRequestEntity>,
+    @InjectRepository(CasePartyEntity) private partyRepo: Repository<CasePartyEntity>,
     private auth: AuthService,
     private sessions: SessionService,
   ) {}
@@ -85,9 +87,13 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
     }
     if (this.socketToRoom.has(client.id)) return this.reject(client, 'Already in a room');
 
-    // The room must belong to a real notarization request
-    const request = await this.requestRepo.findOne({ where: { videoRoomId: roomId } });
-    if (!request) return this.reject(client, 'No notarization request is linked to this room');
+    // The room must belong to a real notarization request, or to one seat (party) of a multi-party case
+    const legacy = await this.requestRepo.findOne({ where: { videoRoomId: roomId } });
+    const seat = legacy ? null : await this.partyRepo.findOne({ where: { videoRoomId: roomId } });
+    if (!legacy && !seat) return this.reject(client, 'No notarization request is linked to this room');
+    const request = legacy
+      ? { id: legacy.id, citizenDid: legacy.citizenDid, citizenAddress: legacy.citizenAddress }
+      : { id: seat!.caseId, citizenDid: seat!.did, citizenAddress: seat!.address };
 
     // Identity comes only from a verified token, never from what the client says about itself
     let notaryId: string | undefined;
@@ -102,7 +108,7 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
     } else {
       const citizen = token ? this.auth.verifyCitizenToken(token) : null;
       if (!citizen) return this.reject(client, 'Citizen sign-in required');
-      if (citizen.requestId !== request.id || citizen.roomId !== roomId) {
+      if (citizen.requestId !== request.id || citizen.roomId !== roomId || citizen.address.toLowerCase() !== request.citizenAddress.toLowerCase()) {
         return this.reject(client, 'This room belongs to a different citizen');
       }
       verifiedDid = request.citizenDid;

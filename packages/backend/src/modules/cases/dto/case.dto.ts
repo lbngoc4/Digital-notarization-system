@@ -1,0 +1,94 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsDefined,
+  IsEthereumAddress,
+  IsISO8601,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+import { DID_PATTERN, DOC_HASH_PATTERN, lowerCase } from '../../auth/dto/challenge.dto';
+import { ZkpProofDto } from '../../notarization/dto/initiate-request.dto';
+
+export class InviteDto {
+  @IsString()
+  @Matches(/^[A-Z][A-Z0-9_]{0,31}$/, { message: 'role must be UPPER_SNAKE_CASE' })
+  role: string;
+
+  @IsEthereumAddress()
+  address: string;
+}
+
+/** The wallet proof, the BNeID credential and the age proof of ONE person: what every party presents when taking a seat. */
+export class PartyEvidenceDto {
+  @IsString()
+  @Matches(DID_PATTERN, { message: 'citizenDid must be a DID' })
+  citizenDid: string;
+
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ZkpProofDto)
+  zkpProof: ZkpProofDto;
+
+  /** BNeID credential: its signature, issuer, expiry and subject are verified by the service */
+  @IsObject()
+  vc: Record<string, any>;
+
+  /** Single-use nonce from POST /auth/citizen/challenge and the wallet's EIP-712 signature over it */
+  @IsString()
+  @Matches(/^[0-9a-f]{32}$/, { message: 'nonce is invalid' })
+  nonce: string;
+
+  @IsString()
+  @Matches(/^0x[0-9a-fA-F]{130}$/, { message: 'walletSignature must be a 65-byte hex signature' })
+  walletSignature: string;
+}
+
+export class CreateCaseDto extends PartyEvidenceDto {
+  /** The kind of transaction (a case profile), for example POA */
+  @IsString()
+  @Matches(/^[A-Z0-9_]{1,32}$/, { message: 'profileId must be UPPER_SNAKE_CASE' })
+  profileId: string;
+
+  @lowerCase()
+  @IsString()
+  @Matches(DOC_HASH_PATTERN, { message: 'docHash must be a 0x-prefixed SHA-256 hash' })
+  docHash: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  docName: string;
+
+  /** Optional end of validity (ISO-8601), within the profile's cap */
+  @IsOptional()
+  @IsISO8601()
+  expiresAt?: string;
+
+  /** Every party, in the order of the profile's roles. The FIRST one is the person opening the case. */
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(16)
+  @ValidateNested({ each: true })
+  @Type(() => InviteDto)
+  parties: InviteDto[];
+}
+
+export class JoinCaseDto extends PartyEvidenceDto {
+  @IsEthereumAddress()
+  citizenAddress: string;
+}
+
+export class PartySignatureDto {
+  @IsString()
+  @Matches(/^0x[0-9a-fA-F]{130}$/, { message: 'signature must be a 65-byte hex signature' })
+  signature: string;
+}

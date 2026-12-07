@@ -10,10 +10,8 @@ interface DocumentUploaderProps {
 // code = what is stored and sent to the server; label = what the citizen sees
 const DOC_TYPES = [
   { code: 'PROPERTY_DEED', label: 'Property deed' },
-  { code: 'WILL', label: 'Will' },
   { code: 'POWER_OF_ATTORNEY', label: 'Power of attorney' },
   { code: 'BUSINESS_CONTRACT', label: 'Business contract' },
-  { code: 'MARRIAGE_CERTIFICATE', label: 'Marriage certificate' },
   { code: 'OTHER', label: 'Other' },
 ];
 

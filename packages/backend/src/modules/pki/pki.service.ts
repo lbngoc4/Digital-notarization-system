@@ -28,6 +28,9 @@ export interface SignedPayload {
   notaryDid: string;
   caProvider: string;
   signedAt: string; // ISO-8601
+  /** Multi-party cases only: the rules the case ran under, and the Merkle root of all its parties */
+  profileHash?: string;
+  partiesRoot?: string;
 }
 
 /** What is stored with a notarization: the signed payload, the signature and the signer's certificate. */
@@ -231,7 +234,7 @@ export class PKIService implements OnModuleInit {
    */
   async validateEnvelope(
     envelope: CaEnvelope,
-    expected: { requestId: string; docHash: string; videoSessionHash: string; citizenDid?: string },
+    expected: { requestId: string; docHash: string; videoSessionHash: string; citizenDid?: string; profileHash?: string; partiesRoot?: string },
   ): Promise<CaValidation> {
     await this.init();
     const errors: string[] = [];
@@ -284,6 +287,8 @@ export class PKIService implements OnModuleInit {
       if (p.docHash !== expected.docHash) errors.push('Signature is for a different document');
       if (p.videoSessionHash !== expected.videoSessionHash) errors.push('Signature is for a different video session');
       if (expected.citizenDid && p.citizenDid !== expected.citizenDid) errors.push('Signature is for a different citizen');
+      if (expected.profileHash && p.profileHash !== expected.profileHash) errors.push('Signature is for different rules (profile)');
+      if (expected.partiesRoot && p.partiesRoot !== expected.partiesRoot) errors.push('Signature is for different parties');
 
       return {
         valid: errors.length === 0,

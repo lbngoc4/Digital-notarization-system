@@ -34,6 +34,9 @@ export default function CitizenWallet() {
           <Link href="/citizen/request" className="btn-primary w-full py-3.5 text-base">
             Start notarization <ArrowRight className="w-5 h-5" />
           </Link>
+          <Link href="/citizen/case/new" className="btn-secondary w-full py-3">
+            Notarization with several parties (power of attorney)
+          </Link>
           <button onClick={clearCredential} className="btn-secondary w-full py-3">
             <LogOut className="w-4 h-4" /> Sign out
           </button>

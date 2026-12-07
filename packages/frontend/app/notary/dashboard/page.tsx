@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Search, Filter, RefreshCw, FileText, CheckCircle, Clock, XCircle, Video, ArrowRight, X, Copy, ChevronDown, ShieldCheck, Award, User, Calendar, PenTool } from 'lucide-react';
 import { getPendingRequests } from '@/lib/api';
+import { CaseQueue } from '@/components/CaseQueue';
 import { useRequireNotary } from '@/lib/useRequireNotary';
 import { docTypeLabel } from '@/lib/labels';
 
@@ -235,6 +236,8 @@ export default function NotaryDashboard() {
           </button>
         </div>
       </form>
+
+      <CaseQueue />
 
       {/* Filters */}
       <div className="flex gap-2 mb-6 overflow-x-auto pb-1" role="tablist">

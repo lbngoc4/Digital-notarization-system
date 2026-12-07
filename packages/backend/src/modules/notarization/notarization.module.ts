@@ -1,6 +1,10 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { NotarizationRequestEntity } from '../../entities/notarization-request.entity';
+import { CASE_ENTITIES } from '../../entities/case.entity';
+import { CaseService } from '../cases/case.service';
+import { CaseController } from '../cases/case.controller';
+import { CaseProfilesService } from '../cases/case-profiles.service';
 import { NotarizationService } from './notarization.service';
 import { NotarizationController } from './notarization.controller';
 import { BlockchainModule } from '../blockchain/blockchain.module';
@@ -12,7 +16,7 @@ import { StorageModule } from '../storage/storage.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([NotarizationRequestEntity]),
+    TypeOrmModule.forFeature([NotarizationRequestEntity, ...CASE_ENTITIES]),
     BlockchainModule,
     SessionModule,
     PKIModule,
@@ -20,8 +24,8 @@ import { StorageModule } from '../storage/storage.module';
     AuthModule,
     StorageModule,
   ],
-  providers: [NotarizationService],
-  controllers: [NotarizationController],
-  exports: [NotarizationService]
+  providers: [NotarizationService, CaseService, CaseProfilesService],
+  controllers: [NotarizationController, CaseController],
+  exports: [NotarizationService, CaseService]
 })
 export class NotarizationModule {}

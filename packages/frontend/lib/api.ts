@@ -196,3 +196,122 @@ export async function downloadRequestDocument(requestId: string): Promise<Blob> 
   const res = await backendApi.get(`/api/notarization/${requestId}/document`, { responseType: 'blob' });
   return res.data;
 }
+
+// ---- Multi-party cases (a case runs under a profile = the kind of transaction)
+
+export interface CaseParty {
+  id: string;
+  position: number;
+  role: string;
+  address: string;
+  did?: string | null;
+  status: 'INVITED' | 'JOINED';
+  videoRoomId: string;
+  signed: boolean;
+  signedAt?: string | null;
+}
+export interface CaseView {
+  id: string;
+  profileId: string;
+  state: 'INITIATED' | 'VIDEO_VERIFIED' | 'SIGNED_CA' | 'NOTARIZED_MINTED' | 'REVOKED';
+  docHash: string;
+  docName?: string;
+  ipfsCid?: string | null;
+  expiresAt?: string | null;
+  certificateNumber?: string | null;
+  sbtTokenId?: string | null;
+  signedCount: number;
+  parties: CaseParty[];
+  profile?: { id: string; name: string; signing: 'SEQUENTIAL' | 'PARALLEL'; partySignatures: boolean; roles: { name: string; label: string; min: number; max: number }[] };
+  room?: { position: number; role: string };
+}
+export interface CaseProfileInfo {
+  id: string;
+  version: number;
+  name: string;
+  description: string;
+  legalBasis: string[];
+  roles: { name: string; label: string; min: number; max: number }[];
+  signing: 'SEQUENTIAL' | 'PARALLEL';
+  partySignatures: boolean;
+  requiredDocuments: string[];
+  hash: string;
+}
+
+/** A party's access to ONE case: the token and the party's own video room. */
+const caseKey = (caseId: string) => `case_access:${caseId}`;
+export function storeCaseAccess(caseId: string, access: { token: string; roomId: string }) {
+  try { localStorage.setItem(caseKey(caseId), JSON.stringify(access)); } catch {}
+}
+export function getCaseAccess(caseId: string): { token: string; roomId: string } | null {
+  if (typeof window === 'undefined') return null;
+  try { const raw = localStorage.getItem(caseKey(caseId)); return raw ? JSON.parse(raw) : null; } catch { return null; }
+}
+const caseAuth = (caseId: string) => {
+  const a = getCaseAccess(caseId);
+  return a ? { headers: { Authorization: 'Bearer ' + a.token } } : undefined;
+};
+
+export async function listCaseProfiles(): Promise<CaseProfileInfo[]> {
+  return (await backendApi.get('/api/cases/profiles')).data;
+}
+
+export async function createCase(data: {
+  profileId: string;
+  docHash: string;
+  docName: string;
+  expiresAt?: string;
+  parties: { role: string; address: string }[];
+  citizenDid: string;
+  zkpProof: { proof: any; publicSignals: string[] };
+  vc: any;
+  nonce: string;
+  walletSignature: string;
+}): Promise<CaseView & { citizenToken: string }> {
+  return (await backendApi.post('/api/cases', data)).data;
+}
+
+export async function getCaseInvitation(caseId: string) {
+  return (await backendApi.get(`/api/cases/${caseId}/invitation`)).data as {
+    id: string; profileId: string; profileName: string; docHash: string; docName?: string; state: string; expiresAt?: string | null;
+    seats: { position: number; role: string; address: string; status: string }[];
+  };
+}
+
+export async function joinCase(caseId: string, data: {
+  citizenAddress: string; citizenDid: string; zkpProof: { proof: any; publicSignals: string[] }; vc: any; nonce: string; walletSignature: string;
+}): Promise<CaseView & { citizenToken: string }> {
+  return (await backendApi.post(`/api/cases/${caseId}/join`, data)).data;
+}
+
+/** As a party (uses the stored case token) or as the signed-in notary. */
+export async function getCase(caseId: string): Promise<CaseView> {
+  return (await backendApi.get(`/api/cases/${caseId}`, caseAuth(caseId))).data;
+}
+export async function getCaseByRoom(caseId: string, roomId: string): Promise<CaseView> {
+  return (await backendApi.get(`/api/cases/room/${roomId}`, caseAuth(caseId))).data;
+}
+export async function listCases(): Promise<CaseView[]> {
+  return (await backendApi.get('/api/cases/list')).data;
+}
+export async function uploadCaseDocument(caseId: string, file: File, token: string) {
+  const formData = new FormData();
+  formData.append('file', file);
+  return (await backendApi.post(`/api/cases/${caseId}/document`, formData, { headers: { Authorization: 'Bearer ' + token } })).data;
+}
+/** Party (stored token) or notary: the original document bytes. */
+export async function downloadCaseDocument(caseId: string): Promise<Blob> {
+  return (await backendApi.get(`/api/cases/${caseId}/document`, { ...caseAuth(caseId), responseType: 'blob' })).data;
+}
+export async function getCaseSigning(caseId: string) {
+  return (await backendApi.get(`/api/cases/${caseId}/signing`, caseAuth(caseId))).data as {
+    position: number; role: string; open: boolean; alreadySigned: boolean; yourTurn: boolean;
+    typedData: { domain: any; types: Record<string, any[]>; message: Record<string, any> };
+  };
+}
+export async function submitCaseSignature(caseId: string, signature: string): Promise<CaseView> {
+  return (await backendApi.post(`/api/cases/${caseId}/signatures`, { signature }, caseAuth(caseId))).data;
+}
+export const sealCaseVideo = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/video-session`, {})).data;
+export const signCaseAsNotary = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/sign`, {})).data;
+export const mintCase = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/mint`, {})).data;

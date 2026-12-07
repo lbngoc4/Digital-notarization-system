@@ -121,21 +121,26 @@ async function main() {
     }, log('backend'));
     await waitFor('backend', async () => (await fetch(`${urls.api}/api/notarization/verify/hash/0x${'0'.repeat(64)}`)).status < 500, backend, 120);
 
-    const run = spawnSync('npx', ['ts-node', '--transpile-only', 'test/e2e-flow.ts'], {
-      cwd: pkg('backend'),
-      env: {
-        ...process.env,
-        ...shared,
-        API_URL: urls.api,
-        ISSUER_URL: urls.issuer,
-        RPC_URL: urls.rpc,
-        STORAGE_DIR: dirs.storage,
-        RECORDINGS_DIR: dirs.rec,
-      },
-      shell: isWin,
-      stdio: 'inherit',
-    });
-    code = run.status ?? 1;
+    // The original single-citizen flow first, then the multi-party case; stop at the first script that fails
+    for (const script of ['test/e2e-flow.ts', 'test/e2e-cases.ts']) {
+      console.log(`\n=== ${script} ===`);
+      const run = spawnSync('npx', ['ts-node', '--transpile-only', script], {
+        cwd: pkg('backend'),
+        env: {
+          ...process.env,
+          ...shared,
+          API_URL: urls.api,
+          ISSUER_URL: urls.issuer,
+          RPC_URL: urls.rpc,
+          STORAGE_DIR: dirs.storage,
+          RECORDINGS_DIR: dirs.rec,
+        },
+        shell: isWin,
+        stdio: 'inherit',
+      });
+      code = run.status ?? 1;
+      if (code !== 0) break;
+    }
   } catch (e: any) {
     console.error('\nE2E setup failed:', e.message);
     for (const n of ['chain', 'issuer', 'deploy', 'backend']) {

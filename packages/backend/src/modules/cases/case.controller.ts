@@ -1,0 +1,140 @@
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { NotaryGuard } from '../auth/notary.guard';
+import { ParticipantGuard } from '../auth/participant.guard';
+import { CaseService } from './case.service';
+import { CreateCaseDto, JoinCaseDto, PartySignatureDto } from './dto/case.dto';
+
+const actorOf = (req: any) => ({ notary: req.notary, citizen: req.citizen });
+
+/**
+ * Multi-party cases. A case runs under a profile (the kind of transaction). Route order matters: the fixed
+ * paths come before the ones with an :id.
+ */
+@Controller('cases')
+@UseGuards(ThrottlerGuard)
+export class CaseController {
+  constructor(private readonly cases: CaseService) {}
+
+  /** The transaction types this service can run and the rules of each (public) */
+  @Get('profiles')
+  profiles() {
+    return this.cases.listProfiles();
+  }
+
+  /** Public verification of a case certificate by its number */
+  @Get('verify/:certificateNumber')
+  verify(@Param('certificateNumber') n: string) {
+    return this.cases.verify(n);
+  }
+
+  @Get('list')
+  @UseGuards(NotaryGuard)
+  list() {
+    return this.cases.list();
+  }
+
+  @Get('room/:roomId')
+  @UseGuards(ParticipantGuard)
+  byRoom(@Param('roomId') roomId: string, @Req() req: any) {
+    return this.cases.getByRoom(roomId, actorOf(req));
+  }
+
+  // Public entry point: the body is validated and the caller must prove control of the wallet
+  @Post()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  create(@Body() body: CreateCaseDto) {
+    return this.cases.createCase(body);
+  }
+
+  /** What an invited person needs to take their seat (public, minimal) */
+  @Get(':id/invitation')
+  invitation(@Param('id') id: string) {
+    return this.cases.invitation(id);
+  }
+
+  @Post(':id/join')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  join(@Param('id') id: string, @Body() body: JoinCaseDto) {
+    return this.cases.joinCase(id, body);
+  }
+
+  // ---- notary steps -------------------------------------------------------------------------
+
+  @Post(':id/video-session')
+  @UseGuards(NotaryGuard)
+  @HttpCode(HttpStatus.OK)
+  video(@Param('id') id: string, @Req() req: any) {
+    return this.cases.recordVideoSession(id, req.notary);
+  }
+
+  @Post(':id/sign')
+  @UseGuards(NotaryGuard)
+  @HttpCode(HttpStatus.OK)
+  sign(@Param('id') id: string, @Req() req: any) {
+    return this.cases.submitSignature(id, req.notary);
+  }
+
+  @Post(':id/mint')
+  @UseGuards(NotaryGuard)
+  @HttpCode(HttpStatus.OK)
+  mint(@Param('id') id: string, @Req() req: any) {
+    return this.cases.mintNotarization(id, req.notary);
+  }
+
+  // ---- party steps --------------------------------------------------------------------------
+
+  /** The exact message the calling party signs with their wallet, and whether it is their turn */
+  @Get(':id/signing')
+  @UseGuards(ParticipantGuard)
+  signing(@Param('id') id: string, @Req() req: any) {
+    return this.cases.signingInfo(id, actorOf(req));
+  }
+
+  @Post(':id/signatures')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @UseGuards(ParticipantGuard)
+  @HttpCode(HttpStatus.CREATED)
+  submitSignature(@Param('id') id: string, @Body() body: PartySignatureDto, @Req() req: any) {
+    return this.cases.submitPartySignature(id, body.signature, actorOf(req));
+  }
+
+  // ---- the document and the record --------------------------------------------------------------
+
+  @Post(':id/document')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @UseGuards(ParticipantGuard)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 25 * 1024 * 1024, files: 1 } }))
+  @HttpCode(HttpStatus.CREATED)
+  upload(@Param('id') id: string, @UploadedFile() file: any, @Req() req: any) {
+    return this.cases.storeDocument(id, file, actorOf(req));
+  }
+
+  @Get(':id/document')
+  @UseGuards(ParticipantGuard)
+  async download(@Param('id') id: string, @Req() req: any, @Res() res: any) {
+    const bytes = await this.cases.readDocument(id, actorOf(req));
+    res.set({
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': 'attachment; filename="document"',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    });
+    res.send(bytes);
+  }
+
+  @Get(':id/events')
+  @UseGuards(ParticipantGuard)
+  events(@Param('id') id: string, @Req() req: any) {
+    return this.cases.eventsOf(id, actorOf(req));
+  }
+
+  @Get(':id')
+  @UseGuards(ParticipantGuard)
+  get(@Param('id') id: string, @Req() req: any) {
+    return this.cases.getCase(id, actorOf(req));
+  }
+}

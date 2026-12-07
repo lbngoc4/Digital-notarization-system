@@ -30,7 +30,7 @@ class FakeRepo {
 }
 
 const baseRow = (over: any = {}) => ({
-  id: 'r1', onChainId: '7', citizenDid: 'did:key:zC', citizenAddress: '0xabc', docHash: DOC_HASH, documentType: 'WILL',
+  id: 'r1', onChainId: '7', citizenDid: 'did:key:zC', citizenAddress: '0xabc', docHash: DOC_HASH, documentType: 'PROPERTY_DEED',
   videoRoomId: 'room1', state: S.INITIATED, ...over,
 });
 
@@ -67,7 +67,7 @@ function setup(opts: { offline?: boolean; connected?: boolean } = {}) {
 }
 
 const dto = (over: any = {}) => ({
-  citizenAddress: '0xabc', citizenDid: 'did:key:zC', docHash: DOC_HASH, documentType: 'WILL', docName: 'a.pdf',
+  citizenAddress: '0xabc', citizenDid: 'did:key:zC', docHash: DOC_HASH, documentType: 'PROPERTY_DEED', docName: 'a.pdf',
   vc: { credentialSubject: { id: 'did:key:zC' } },
   zkpProof: { proof: { pi_a: [] }, publicSignals: ['1', '2', '3', '4', 'commitment', '6', '7'] },
   nonce: 'n', walletSignature: '0xsig', ...over,
@@ -77,6 +77,13 @@ const notary = { id: 'notary-1', did: 'did:notary:1', address: '0xn' };
 const citizenOf = (requestId: string) => ({ citizen: { requestId, address: '0xabc', roomId: 'room1' } as any });
 
 describe('initiating a request', () => {
+  it.each(['WILL', 'DI_CHUC', 'MARRIAGE_CERTIFICATE'])('refuses %s on the online channel before touching the nonce or the chain', async (type) => {
+    const t = setup();
+    await expect(t.svc.initiateRequest(dto({ documentType: type }) as any)).rejects.toThrow(/cannot be notarized online/);
+    expect(t.citizenAuth.verifyAndConsume).not.toHaveBeenCalled();
+    expect(t.chain.initiateRequest).not.toHaveBeenCalled();
+  });
+
   it('rejects a bad wallet signature before doing any other work', async () => {
     const t = setup();
     t.citizenAuth.verifyAndConsume.mockImplementation(() => { throw new Error('bad signature'); });

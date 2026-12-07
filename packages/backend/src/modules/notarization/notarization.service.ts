@@ -37,6 +37,13 @@ const view = (r: NotarizationRequestEntity) => {
 /** Public certificate number: CC-<year>-<6-digit sequence>, e.g. CC-2026-000001 */
 export const CERTIFICATE_NUMBER_RE = /^CC-\d{4}-\d{6}$/i;
 
+/**
+ * Document types refused by the online channel. A will is made by the testator in person in front of the notary
+ * (Luật Công chứng 2024); a marriage certificate is issued by the civil registry, not notarized. Keep in step with
+ * the frontend type list.
+ */
+export const ONLINE_BLOCKED_TYPES: ReadonlySet<string> = new Set(['WILL', 'DI_CHUC', 'MARRIAGE_CERTIFICATE', 'GIAY_CHUNG_NHAN_KET_HON']);
+
 @Injectable()
 export class NotarizationService {
   private readonly logger = new Logger(NotarizationService.name);
@@ -68,6 +75,12 @@ export class NotarizationService {
   }
 
   async initiateRequest(data: InitiateRequestDto) {
+    // 0. Types that may not be notarized over the online channel (checked first so a refusal burns no nonce)
+    if (ONLINE_BLOCKED_TYPES.has(data.documentType)) {
+      throw new BadRequestException(
+        'This type of document cannot be notarized online. A will must be made in person at a notary office.',
+      );
+    }
     // 1. Wallet control: the citizen signed (address, DID, document, single-use nonce). Cheapest check first.
     this.citizenAuth.verifyAndConsume(data.nonce, data.walletSignature, {
       citizenAddress: data.citizenAddress,
@@ -312,7 +325,19 @@ export class NotarizationService {
       where: { certificateNumber: Like(`${prefix}%`) },
       order: { certificateNumber: 'DESC' },
     });
-    const seq = last?.certificateNumber ? parseInt(last.certificateNumber.slice(prefix.length), 10) + 1 : 1;
+    let top = last?.certificateNumber ?? null;
+    // Multi-party cases draw from the same number space: never hand out a number a case already holds
+    try {
+      const rows: { n: string | null }[] | undefined = await (this.requestRepo as any).manager?.query(
+        `SELECT MAX("certificateNumber") AS n FROM "cases" WHERE "certificateNumber" LIKE ?`,
+        [`${prefix}%`],
+      );
+      const other = rows?.[0]?.n;
+      if (other && (!top || other > top)) top = other;
+    } catch {
+      /* no cases table (very old database): nothing to take into account */
+    }
+    const seq = top ? parseInt(top.slice(prefix.length), 10) + 1 : 1;
     return `${prefix}${String(seq).padStart(6, '0')}`;
   }
 
@@ -360,7 +385,14 @@ export class NotarizationService {
       issues.push({ ...issue, repaired });
     }
     const fromBlock = Number(this.config.get('workflowDeployBlock') ?? 0);
-    const orphans = findOrphans(await this.blockchainService.listRequestEvents(fromBlock), rows);
+    // Requests of multi-party cases live in their own table: they are known, not orphans
+    let caseRows: { onChainId: string }[] = [];
+    try {
+      caseRows = (await (this.requestRepo as any).manager?.query(`SELECT "onChainId" FROM "cases" WHERE "onChainId" IS NOT NULL`)) ?? [];
+    } catch {
+      /* no cases table */
+    }
+    const orphans = findOrphans(await this.blockchainService.listRequestEvents(fromBlock), [...rows, ...(caseRows as any[])]);
     return { checked: onChain.length, issues, orphans };
   }
 

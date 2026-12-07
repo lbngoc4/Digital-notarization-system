@@ -1,0 +1,137 @@
+import { id as keccakId, keccak256, AbiCoder, getAddress } from 'ethers';
+
+/**
+ * A case profile is the rule set of one kind of transaction. It is DATA: the code that runs a case reads it and
+ * does not hard-code the law. The parts that must hold no matter what the backend does (roles and their
+ * numbers, signing order, signatures, validity cap) are registered on-chain together with a hash of the whole
+ * profile, so a certificate can prove which rules (which version) it was issued under.
+ *
+ * A profile is immutable once it is registered: any change is a NEW version (a new id on-chain). That is why
+ * `version` is part of the hash and of the on-chain id.
+ */
+export type Channel = 'IN_PERSON' | 'E_DIRECT' | 'E_REMOTE';
+
+export interface RoleRule {
+  /** Upper-snake name; on-chain it is keccak256(name) */
+  name: string;
+  label: string;
+  min: number;
+  max: number;
+}
+
+export interface CaseProfile {
+  /** Short stable code, UPPER_SNAKE_CASE (also what a client sends as the transaction type) */
+  id: string;
+  version: number;
+  /** Becomes the document type on the certificate */
+  name: string;
+  description: string;
+  /** Sources of the rules, see docs/NOTARIZATION-CASES-V2.md (labels there say how firmly each was verified) */
+  legalBasis: string[];
+  roles: RoleRule[];
+  /** SEQUENTIAL: parties sign in the order of the roles, then the order they were listed */
+  signing: 'SEQUENTIAL' | 'PARALLEL';
+  /** Every party signs the document hash itself before the notary seals */
+  partySignatures: boolean;
+  /** Longest allowed validity of the certificate in days; 0 = no cap */
+  maxValidityDays: number;
+  /** Declared here and enforced from phase 4 (channel rules); part of the hash already so it cannot change silently */
+  channels: Channel[];
+  requiredDocuments: string[];
+  /** Years the record must be kept (informative: storage policy is not enforced yet) */
+  retentionYears: number;
+}
+
+export const CASE_PROFILES: CaseProfile[] = [
+  {
+    id: 'POA',
+    version: 1,
+    name: 'POWER_OF_ATTORNEY',
+    description: 'Hợp đồng ủy quyền: bên ủy quyền và bên được ủy quyền cùng ký; bên ủy quyền ký trước.',
+    legalBasis: ['Luật Công chứng 2024, Điều 57 (hợp đồng ủy quyền), Điều 53 (sửa đổi, hủy bỏ)', 'NĐ 104/2025/NĐ-CP, Điều 46, 52'],
+    roles: [
+      { name: 'PRINCIPAL', label: 'Bên ủy quyền', min: 1, max: 1 },
+      { name: 'AGENT', label: 'Bên được ủy quyền', min: 1, max: 1 },
+    ],
+    signing: 'SEQUENTIAL',
+    partySignatures: true,
+    maxValidityDays: 0,
+    channels: ['IN_PERSON', 'E_DIRECT', 'E_REMOTE'],
+    requiredDocuments: ['Giấy tờ tùy thân của các bên', 'Giấy tờ chứng minh quyền của bên ủy quyền đối với nội dung ủy quyền'],
+    retentionYears: 10,
+  },
+];
+
+export const findProfile = (id: string): CaseProfile | undefined => CASE_PROFILES.find((p) => p.id === id);
+
+const sortKeys = (o: any): any =>
+  typeof o !== 'object' || o === null
+    ? o
+    : Array.isArray(o)
+      ? o.map(sortKeys)
+      : Object.keys(o).sort().reduce((r: any, k) => ((r[k] = sortKeys(o[k])), r), {});
+
+/** On-chain id of a profile version */
+export const profileKey = (p: Pick<CaseProfile, 'id' | 'version'>) => keccakId(`${p.id}@${p.version}`);
+/** Hash of the whole rule set (canonical JSON): this is what the certificate commits to */
+export const profileHash = (p: CaseProfile) => keccakId(JSON.stringify(sortKeys(p)));
+/** On-chain id of a role */
+export const roleKey = (name: string) => keccakId(name);
+
+// ---- parties root (must equal NotarizationWorkflow._partiesRoot) ---------------------------------
+
+export interface PartyLeaf {
+  address: string;
+  role: string; // role NAME
+  commitment: string; // decimal field element from the party's ZK proof
+}
+
+const toBytes32 = (decimal: string) => '0x' + BigInt(decimal).toString(16).padStart(64, '0');
+
+export const partyLeaf = (p: PartyLeaf) =>
+  keccak256(AbiCoder.defaultAbiCoder().encode(['address', 'bytes32', 'bytes32'], [getAddress(p.address), roleKey(p.role), toBytes32(p.commitment)]));
+
+/** Binary Merkle root over the party leaves, sorted-pair hashing, an odd node is carried up unchanged */
+export function partiesRoot(parties: PartyLeaf[]): string {
+  if (parties.length === 0) throw new Error('A case has at least one party');
+  let layer = parties.map(partyLeaf);
+  while (layer.length > 1) {
+    const next: string[] = [];
+    for (let i = 0; i < layer.length; i += 2) {
+      if (i + 1 === layer.length) {
+        next.push(layer[i]);
+      } else {
+        const [a, b] = BigInt(layer[i]) < BigInt(layer[i + 1]) ? [layer[i], layer[i + 1]] : [layer[i + 1], layer[i]];
+        next.push(keccak256('0x' + a.slice(2) + b.slice(2)));
+      }
+    }
+    layer = next;
+  }
+  return layer[0];
+}
+
+/** Which profile rules the listed parties would break, or null. Mirrors the contract so clients get a clear message first. */
+export function checkParties(profile: CaseProfile, parties: { role: string; address: string }[]): string | null {
+  if (parties.length === 0) return 'A case needs at least one party';
+  const index = (role: string) => profile.roles.findIndex((r) => r.name === role);
+  const counts = new Array(profile.roles.length).fill(0);
+  let last = 0;
+  const seen = new Set<string>();
+  for (const p of parties) {
+    const r = index(p.role);
+    if (r < 0) return `Role ${p.role} does not exist in profile ${profile.id}`;
+    if (r < last) return 'Parties must be listed in the order of the roles of the profile';
+    last = r;
+    counts[r]++;
+    const a = p.address.toLowerCase();
+    if (seen.has(a)) return 'The same wallet cannot be listed twice';
+    seen.add(a);
+  }
+  for (let r = 0; r < profile.roles.length; r++) {
+    const rule = profile.roles[r];
+    if (counts[r] < rule.min || counts[r] > rule.max) {
+      return `${rule.label} (${rule.name}): ${rule.min === rule.max ? rule.min : `${rule.min}–${rule.max}`} required, ${counts[r]} given`;
+    }
+  }
+  return null;
+}

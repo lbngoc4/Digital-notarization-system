@@ -1,0 +1,192 @@
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, Index } from 'typeorm';
+import { WorkflowState } from './notarization-request.entity';
+
+/**
+ * A multi-party case (a notarization run under a case profile). The original single-citizen flow keeps its own
+ * table (notarization_requests) and is the built-in profile LEGACY_SINGLE; both live on the same contract.
+ */
+@Entity('cases')
+export class CaseEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column()
+  profileId: string;
+
+  @Column({ type: 'integer' })
+  profileVersion: number;
+
+  /** keccak256 of the profile as it was when the case was opened (anchored on-chain too) */
+  @Column()
+  profileHash: string;
+
+  @Column({ nullable: true })
+  onChainId: string;
+
+  @Column()
+  docHash: string;
+
+  @Column({ nullable: true })
+  docName: string;
+
+  @Column({ type: 'varchar', default: WorkflowState.INITIATED })
+  state: WorkflowState;
+
+  /** The certificate stops being valid at this moment; null = does not expire */
+  @Column({ type: 'datetime', nullable: true })
+  expiresAt: Date | null;
+
+  @Column({ nullable: true })
+  ipfsCid: string;
+
+  @Column({ type: 'integer', nullable: true })
+  docSize: number;
+
+  @Column({ nullable: true })
+  docBackend: string;
+
+  /** One hash over the sealed video session of every party */
+  @Column({ nullable: true })
+  videoSessionHash: string;
+
+  @Column({ nullable: true })
+  notaryAddress: string;
+
+  @Column({ nullable: true })
+  notaryDid: string;
+
+  @Column({ nullable: true })
+  caSignature: string;
+
+  @Column({ type: 'text', nullable: true })
+  caEnvelope: string;
+
+  @Column({ nullable: true })
+  sbtTokenId: string;
+
+  /** Merkle root of the parties (wallet, role, commitment), signed by the notary and recorded on-chain at the mint */
+  @Column({ nullable: true })
+  partiesRoot: string;
+
+  @Index('UQ_cases_certificate_number', { unique: true })
+  @Column({ type: 'varchar', nullable: true })
+  certificateNumber: string;
+
+  @CreateDateColumn()
+  createdAt: Date;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
+}
+
+export enum PartyStatus {
+  INVITED = 'INVITED',
+  JOINED = 'JOINED',
+}
+
+@Entity('case_parties')
+@Index('UQ_case_party_position', ['caseId', 'position'], { unique: true })
+export class CasePartyEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Index('IDX_case_parties_caseId')
+  @Column()
+  caseId: string;
+
+  /** Position in the invitation list = party index on-chain */
+  @Column({ type: 'integer' })
+  position: number;
+
+  @Column()
+  role: string;
+
+  @Column()
+  address: string; // lower-case
+
+  @Column({ nullable: true })
+  did: string;
+
+  @Column({ type: 'varchar', default: PartyStatus.INVITED })
+  status: PartyStatus;
+
+  /** ZK identity commitment (decimal), from the party's age proof */
+  @Column({ nullable: true })
+  commitment: string;
+
+  @Column({ type: 'text', nullable: true })
+  zkpProofJson: string;
+
+  @Column({ nullable: true })
+  publicSignals: string;
+
+  /** Each party has their own video room with the notary */
+  @Index('IDX_case_parties_videoRoomId')
+  @Column()
+  videoRoomId: string;
+
+  @Column({ nullable: true })
+  videoSessionHash: string;
+
+  @Column({ type: 'datetime', nullable: true })
+  joinedAt: Date | null;
+
+  @CreateDateColumn()
+  createdAt: Date;
+}
+
+/** A party's own signature over the document hash (EIP-712 PartySign) */
+@Entity('case_signatures')
+@Index('UQ_case_signature_party', ['caseId', 'position'], { unique: true })
+export class CaseSignatureEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Index('IDX_case_signatures_caseId')
+  @Column()
+  caseId: string;
+
+  @Column({ type: 'integer' })
+  position: number;
+
+  @Column()
+  address: string;
+
+  @Column()
+  docHash: string;
+
+  @Column({ default: 'EIP712-PartySign' })
+  scheme: string;
+
+  @Column()
+  signature: string;
+
+  @CreateDateColumn()
+  signedAt: Date;
+}
+
+/** Append-only log of what happened to a case */
+@Entity('case_events')
+export class CaseEventEntity {
+  @PrimaryGeneratedColumn('increment')
+  id: number;
+
+  @Index('IDX_case_events_caseId')
+  @Column()
+  caseId: string;
+
+  /** 'notary:<id>', 'party:<address>' or 'system' */
+  @Column()
+  actor: string;
+
+  @Column()
+  type: string;
+
+  @Column({ type: 'text', nullable: true })
+  payload: string;
+
+  @CreateDateColumn()
+  at: Date;
+}
+
+export const CASE_ENTITIES = [CaseEntity, CasePartyEntity, CaseSignatureEntity, CaseEventEntity];

@@ -1,0 +1,623 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { createHash, randomBytes } from 'crypto';
+import { verifyTypedData } from 'ethers';
+import { Repository } from 'typeorm';
+import { WorkflowState } from '../../entities/notarization-request.entity';
+import { CaseEntity, CaseEventEntity, CasePartyEntity, CaseSignatureEntity, PartyStatus } from '../../entities/case.entity';
+import { BlockchainService, chainErrorMessage } from '../blockchain/blockchain.service';
+import { SessionService } from '../session/session.service';
+import { CaEnvelope, PKIService, SignedPayload } from '../pki/pki.service';
+import { IdentityService } from '../identity/identity.service';
+import { ZkpService } from '../identity/zkp.service';
+import { AuthService, CitizenClaims } from '../auth/auth.service';
+import { CitizenAuthService } from '../auth/citizen-auth.service';
+import { StorageService } from '../storage/storage.service';
+import { CERTIFICATE_NUMBER_RE } from '../notarization/notarization.service';
+import { CreateCaseDto, JoinCaseDto, PartyEvidenceDto } from './dto/case.dto';
+import { CaseProfile, checkParties, findProfile, partiesRoot, profileHash, profileKey, roleKey } from './case-profile';
+import { CaseProfilesService } from './case-profiles.service';
+
+/** Who is asking. A citizen holds a token for ONE case (as one party); a notary may see all. */
+export type Actor = { notary?: { id: string }; citizen?: CitizenClaims };
+
+/** What a party signs: the document hash, under the rules and the position of that party in this case. */
+const PARTY_SIGN_TYPES = {
+  PartySign: [
+    { name: 'requestId', type: 'uint256' },
+    { name: 'partyIndex', type: 'uint256' },
+    { name: 'docHash', type: 'bytes32' },
+    { name: 'profileHash', type: 'bytes32' },
+  ],
+};
+
+const OPEN_FOR_DOCUMENT = [WorkflowState.INITIATED, WorkflowState.VIDEO_VERIFIED];
+
+@Injectable()
+export class CaseService {
+  private readonly logger = new Logger(CaseService.name);
+
+  constructor(
+    @InjectRepository(CaseEntity) private cases: Repository<CaseEntity>,
+    @InjectRepository(CasePartyEntity) private parties: Repository<CasePartyEntity>,
+    @InjectRepository(CaseSignatureEntity) private signatures: Repository<CaseSignatureEntity>,
+    @InjectRepository(CaseEventEntity) private events: Repository<CaseEventEntity>,
+    private chain: BlockchainService,
+    private sessions: SessionService,
+    private pki: PKIService,
+    private identity: IdentityService,
+    private zkp: ZkpService,
+    private citizenAuth: CitizenAuthService,
+    private auth: AuthService,
+    private storage: StorageService,
+    private profiles: CaseProfilesService,
+  ) {}
+
+  // ---- helpers --------------------------------------------------------------------------------
+
+  /** Cases always need the chain: the contract is what enforces who may join, sign and seal. */
+  private assertChain() {
+    if (!this.chain.isConnected) throw new ServiceUnavailableException('The blockchain is not available, so a case cannot be handled right now');
+  }
+
+  private async log(caseId: string, actor: string, type: string, payload?: unknown) {
+    await this.events.save(this.events.create({ caseId, actor, type, payload: payload === undefined ? null : JSON.stringify(payload) }));
+  }
+
+  private profileOf(c: CaseEntity): CaseProfile {
+    const p = findProfile(c.profileId);
+    if (!p || p.version !== c.profileVersion || profileHash(p) !== c.profileHash) {
+      // The case was opened under rules this build no longer carries. Refuse rather than guess.
+      throw new ServiceUnavailableException(`The rules this case was opened under (${c.profileId} v${c.profileVersion}) are not available`);
+    }
+    return p;
+  }
+
+  private async load(id: string): Promise<CaseEntity> {
+    const c = await this.cases.findOne({ where: { id } });
+    if (!c) throw new NotFoundException('Case not found');
+    return c;
+  }
+
+  private async partiesOf(caseId: string): Promise<CasePartyEntity[]> {
+    return (await this.parties.find({ where: { caseId } })).sort((a, b) => a.position - b.position);
+  }
+
+  /** Run a contract call; its refusal reason becomes the answer. */
+  private async onChain<T>(what: string, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err: any) {
+      this.logger.error(`On-chain ${what} failed: ${err.message}`);
+      const reason = chainErrorMessage(err);
+      if (/already has an active notarization/.test(reason)) throw new ConflictException('This document already has an active notarization request');
+      throw new BadRequestException(`On-chain ${what} failed: ${reason}`);
+    }
+  }
+
+  private assertCanRead(c: CaseEntity, actor?: Actor) {
+    if (actor?.notary) return;
+    if (actor?.citizen && actor.citizen.requestId === c.id) return;
+    throw new ForbiddenException('You do not have access to this case');
+  }
+
+  /** The party a citizen token stands for (the token pins the case, the address and the room). */
+  private partyOf(list: CasePartyEntity[], actor?: Actor): CasePartyEntity {
+    const claims = actor?.citizen;
+    const me = claims && list.find((p) => p.address === claims.address.toLowerCase() && p.videoRoomId === claims.roomId);
+    if (!me) throw new ForbiddenException('Only a party of this case can do this');
+    return me;
+  }
+
+  private tokenFor(c: CaseEntity, p: CasePartyEntity) {
+    return this.auth.issueCitizenToken({ requestId: c.id, address: p.address, roomId: p.videoRoomId });
+  }
+
+  /** What a client may see of a party. The proof and signals are never returned; the commitment only to a notary. */
+  private partyView(p: CasePartyEntity, signedAt: Map<number, Date>, forNotary: boolean) {
+    const { zkpProofJson, publicSignals, commitment, ...rest } = p as any;
+    return { ...rest, ...(forNotary ? { commitment } : {}), signed: signedAt.has(p.position), signedAt: signedAt.get(p.position) ?? null };
+  }
+
+  private async view(c: CaseEntity, actor?: Actor) {
+    const profile = findProfile(c.profileId);
+    const list = await this.partiesOf(c.id);
+    const sigs = new Map((await this.signatures.find({ where: { caseId: c.id } })).map((s) => [s.position, s.signedAt]));
+    return {
+      ...c,
+      profile: profile && { id: profile.id, version: profile.version, name: profile.name, signing: profile.signing, partySignatures: profile.partySignatures, roles: profile.roles },
+      parties: list.map((p) => this.partyView(p, sigs, !!actor?.notary)),
+      signedCount: sigs.size,
+    };
+  }
+
+  /** Wallet challenge + BNeID credential + zero-knowledge age proof of one person, for a given seat. */
+  private async verifyPerson(e: PartyEvidenceDto, address: string, profile: CaseProfile, docHash: string) {
+    this.citizenAuth.verifyAndConsume(e.nonce, e.walletSignature, {
+      citizenAddress: address,
+      citizenDid: e.citizenDid,
+      docHash,
+      documentType: profile.id,
+    });
+    const vc = await this.identity.verifyVC(e.vc as any);
+    if (!vc.valid) throw new BadRequestException(`Invalid Verifiable Credential: ${vc.errors.join(', ')}`);
+    if ((e.vc as any).credentialSubject?.id !== e.citizenDid) throw new BadRequestException('Credential subject does not match citizenDid');
+    const zk = await this.zkp.verifyAgeProof(e.zkpProof, address, e.citizenDid);
+    if (!zk.valid) throw new BadRequestException(`Invalid age proof: ${zk.error}`);
+    return e.zkpProof.publicSignals.map(String);
+  }
+
+  // ---- opening and joining --------------------------------------------------------------------
+
+  listProfiles() {
+    return this.profiles.list().map((p) => ({ ...p, hash: profileHash(p), key: profileKey(p) }));
+  }
+
+  async createCase(dto: CreateCaseDto) {
+    const profile = findProfile(dto.profileId);
+    if (!profile) throw new NotFoundException(`Unknown transaction type ${dto.profileId}`);
+    const problem = checkParties(profile, dto.parties);
+    if (problem) throw new BadRequestException(problem);
+
+    let expiresAt: Date | null = null;
+    if (dto.expiresAt) {
+      expiresAt = new Date(dto.expiresAt);
+      if (!(expiresAt.getTime() > Date.now())) throw new BadRequestException('The end of validity must be in the future');
+      if (profile.maxValidityDays > 0 && expiresAt.getTime() > Date.now() + profile.maxValidityDays * 86_400_000) {
+        throw new BadRequestException(`Validity is limited to ${profile.maxValidityDays} days for ${profile.name}`);
+      }
+    }
+    this.assertChain();
+    await this.profiles.ensureRegistered(profile);
+
+    const opener = dto.parties[0];
+    const signals = await this.verifyPerson(dto, opener.address, profile, dto.docHash);
+
+    const dup = await this.cases.findOne({ where: { docHash: dto.docHash } });
+    if (dup && dup.state !== WorkflowState.REVOKED) throw new ConflictException('This document already has an active notarization request');
+
+    const proof = await this.zkp.toSolidity(dto.zkpProof);
+    const { requestId } = await this.onChain('open', () =>
+      this.chain.initiateCase({
+        profileId: profileKey(profile),
+        docHash: dto.docHash,
+        expiresAt: expiresAt ? Math.floor(expiresAt.getTime() / 1000) : 0,
+        invitees: dto.parties.map((p) => ({ wallet: p.address, role: roleKey(p.role) })),
+        openerDid: dto.citizenDid,
+        proof,
+      }),
+    );
+
+    const saved = await this.cases.save(
+      this.cases.create({
+        profileId: profile.id,
+        profileVersion: profile.version,
+        profileHash: profileHash(profile),
+        onChainId: requestId,
+        docHash: dto.docHash,
+        docName: dto.docName,
+        state: WorkflowState.INITIATED,
+        expiresAt,
+      }),
+    );
+    const rows: CasePartyEntity[] = [];
+    for (let i = 0; i < dto.parties.length; i++) {
+      const isOpener = i === 0;
+      rows.push(
+        await this.parties.save(
+          this.parties.create({
+            caseId: saved.id,
+            position: i,
+            role: dto.parties[i].role,
+            address: dto.parties[i].address.toLowerCase(),
+            did: isOpener ? dto.citizenDid : null,
+            status: isOpener ? PartyStatus.JOINED : PartyStatus.INVITED,
+            commitment: isOpener ? signals[4] : null,
+            zkpProofJson: isOpener ? JSON.stringify(dto.zkpProof.proof) : null,
+            publicSignals: isOpener ? signals.join(',') : null,
+            videoRoomId: randomBytes(8).toString('hex'),
+            joinedAt: isOpener ? new Date() : null,
+          }),
+        ),
+      );
+    }
+    await this.log(saved.id, `party:${rows[0].address}`, 'CASE_OPENED', { profile: `${profile.id}@${profile.version}`, parties: rows.length, onChainId: requestId });
+    const me = { citizen: { requestId: saved.id, address: rows[0].address, roomId: rows[0].videoRoomId } };
+    return { ...(await this.view(saved, me)), citizenToken: this.tokenFor(saved, rows[0]) };
+  }
+
+  /** Public, minimal: what an invited person needs to know to take their seat (no DIDs, no proofs). */
+  async invitation(id: string) {
+    const c = await this.load(id);
+    const profile = findProfile(c.profileId);
+    const list = await this.partiesOf(c.id);
+    return {
+      id: c.id,
+      profileId: c.profileId,
+      profileName: profile?.name ?? c.profileId,
+      docHash: c.docHash,
+      docName: c.docName,
+      state: c.state,
+      expiresAt: c.expiresAt,
+      seats: list.map((p) => ({ position: p.position, role: p.role, address: p.address, status: p.status })),
+    };
+  }
+
+  async joinCase(id: string, dto: JoinCaseDto) {
+    const c = await this.load(id);
+    if (c.state !== WorkflowState.INITIATED) throw new BadRequestException('Nobody can join this case any more');
+    const profile = this.profileOf(c);
+    this.assertChain();
+    const list = await this.partiesOf(c.id);
+    const seat = list.find((p) => p.address === dto.citizenAddress.toLowerCase());
+    if (!seat) throw new ForbiddenException('This wallet is not invited to this case');
+    if (seat.status === PartyStatus.JOINED) throw new ConflictException('This party has already joined');
+
+    const signals = await this.verifyPerson(dto, seat.address, profile, c.docHash);
+    if (list.some((p) => p.commitment && p.commitment === signals[4])) {
+      throw new BadRequestException('The same person cannot take two seats of one case');
+    }
+    const proof = await this.zkp.toSolidity(dto.zkpProof);
+    await this.onChain('join', () => this.chain.joinCase(c.onChainId, seat.address, dto.citizenDid, proof));
+
+    seat.did = dto.citizenDid;
+    seat.status = PartyStatus.JOINED;
+    seat.commitment = signals[4];
+    seat.zkpProofJson = JSON.stringify(dto.zkpProof.proof);
+    seat.publicSignals = signals.join(',');
+    seat.joinedAt = new Date();
+    await this.parties.save(seat);
+    await this.log(c.id, `party:${seat.address}`, 'PARTY_JOINED', { role: seat.role, position: seat.position });
+    const me = { citizen: { requestId: c.id, address: seat.address, roomId: seat.videoRoomId } };
+    return { ...(await this.view(c, me)), citizenToken: this.tokenFor(c, seat) };
+  }
+
+  // ---- notary: verification of everyone (one session per party) --------------------------------
+
+  /**
+   * Seal the video session of every party. Each party has their own room with the notary; the evidence comes
+   * from the server's session ledger. One hash over all of them goes on-chain.
+   */
+  async recordVideoSession(id: string, notary: { id: string }) {
+    const c = await this.load(id);
+    if (c.state !== WorkflowState.INITIATED) throw new BadRequestException('Invalid state transition to VIDEO_VERIFIED');
+    this.assertChain();
+    const list = await this.partiesOf(c.id);
+    const missing = list.filter((p) => p.status !== PartyStatus.JOINED);
+    if (missing.length) throw new BadRequestException(`${missing.length} invited party(ies) have not joined yet`);
+
+    const seals: { position: number; hash: string; start: number; end: number }[] = [];
+    for (const p of list) {
+      const seal = await this.sessions.seal(p.videoRoomId, { requestId: c.id, docHash: c.docHash, citizenDid: p.did, notaryId: notary.id });
+      p.videoSessionHash = seal.videoSessionHash;
+      seals.push({ position: p.position, hash: seal.videoSessionHash, start: seal.startedAtUnix, end: seal.endedAtUnix });
+    }
+    const combined = '0x' + createHash('sha256').update(JSON.stringify(seals.map(({ position, hash }) => ({ position, hash })))).digest('hex');
+    const start = Math.min(...seals.map((s) => s.start));
+    const end = Math.max(...seals.map((s) => s.end));
+
+    await this.onChain('record video', () => this.chain.recordVideoSession(c.onChainId, combined, start, end));
+    for (const p of list) await this.parties.save(p);
+    c.videoSessionHash = combined;
+    c.state = WorkflowState.VIDEO_VERIFIED;
+    await this.cases.save(c);
+    await this.log(c.id, `notary:${notary.id}`, 'VIDEO_SEALED', { sessions: seals.length, videoSessionHash: combined });
+    return this.view(c, { notary });
+  }
+
+  // ---- parties sign the document ---------------------------------------------------------------
+
+  private async signingMessage(c: CaseEntity, position: number) {
+    const domain = await this.chain.getSigningDomain();
+    return { domain, types: PARTY_SIGN_TYPES, message: { requestId: c.onChainId, partyIndex: position, docHash: c.docHash, profileHash: c.profileHash } };
+  }
+
+  /** The exact EIP-712 message this party signs, and whether it is their turn. */
+  async signingInfo(id: string, actor: Actor) {
+    const c = await this.load(id);
+    this.assertCanRead(c, actor);
+    const list = await this.partiesOf(c.id);
+    const me = this.partyOf(list, actor);
+    const sigs = await this.signatures.find({ where: { caseId: c.id } });
+    const profile = this.profileOf(c);
+    const open = c.state === WorkflowState.VIDEO_VERIFIED && !!c.ipfsCid;
+    const alreadySigned = sigs.some((s) => s.position === me.position);
+    const yourTurn = open && !alreadySigned && (profile.signing === 'PARALLEL' || sigs.length === me.position);
+    this.assertChain();
+    return { position: me.position, role: me.role, open, alreadySigned, yourTurn, typedData: await this.signingMessage(c, me.position) };
+  }
+
+  async submitPartySignature(id: string, signature: string, actor: Actor) {
+    const c = await this.load(id);
+    this.assertCanRead(c, actor);
+    const profile = this.profileOf(c);
+    if (!profile.partySignatures) throw new BadRequestException('This kind of transaction has no party signatures');
+    if (c.state !== WorkflowState.VIDEO_VERIFIED) throw new BadRequestException('Signing opens after the notary has verified every party');
+    if (!c.ipfsCid) throw new BadRequestException('The document has not been uploaded, so there is nothing to read and sign yet');
+    const list = await this.partiesOf(c.id);
+    const me = this.partyOf(list, actor);
+    const sigs = await this.signatures.find({ where: { caseId: c.id } });
+    if (sigs.some((s) => s.position === me.position)) throw new ConflictException('You have already signed');
+    if (profile.signing === 'SEQUENTIAL' && sigs.length !== me.position) {
+      throw new BadRequestException('It is not your turn to sign: the parties before you must sign first');
+    }
+    this.assertChain();
+
+    const { domain, types, message } = await this.signingMessage(c, me.position);
+    let signer: string;
+    try {
+      signer = verifyTypedData(domain, types, message, signature);
+    } catch {
+      throw new BadRequestException('Invalid signature');
+    }
+    if (signer.toLowerCase() !== me.address) throw new BadRequestException('The signature is not from your wallet');
+
+    await this.onChain('party signature', () => this.chain.submitPartySignature(c.onChainId, me.position, signature));
+    await this.signatures.save(this.signatures.create({ caseId: c.id, position: me.position, address: me.address, docHash: c.docHash, signature }));
+    await this.log(c.id, `party:${me.address}`, 'PARTY_SIGNED', { position: me.position, role: me.role });
+    return this.view(c, actor);
+  }
+
+  // ---- notary: seal and mint ---------------------------------------------------------------------
+
+  async submitSignature(id: string, notary: { id: string; did: string; address: string }) {
+    const c = await this.load(id);
+    if (c.state !== WorkflowState.VIDEO_VERIFIED) throw new BadRequestException('Invalid state transition to SIGNED_CA');
+    const profile = this.profileOf(c);
+    const list = await this.partiesOf(c.id);
+    const sigs = await this.signatures.find({ where: { caseId: c.id } });
+    if (profile.partySignatures && sigs.length !== list.length) {
+      throw new BadRequestException(`Not all parties have signed (${sigs.length} of ${list.length})`);
+    }
+    if (!c.ipfsCid) throw new BadRequestException('The document has not been uploaded yet');
+    this.assertChain();
+
+    const caProvider = await this.pki.caOfNotary(notary.id);
+    if (!caProvider) throw new BadRequestException('No certificate for this notary');
+    const root = partiesRoot(list.map((p) => ({ address: p.address, role: p.role, commitment: p.commitment })));
+    const payload: SignedPayload = {
+      v: 1,
+      requestId: c.id,
+      docHash: c.docHash,
+      videoSessionHash: c.videoSessionHash,
+      citizenDid: list[0].did,
+      notaryDid: notary.did,
+      caProvider,
+      signedAt: new Date().toISOString(),
+      profileHash: c.profileHash,
+      partiesRoot: root,
+    };
+    const envelope = await this.pki.signAsNotary(notary.id, payload);
+    const check = await this.pki.validateEnvelope(envelope, {
+      requestId: c.id,
+      docHash: c.docHash,
+      videoSessionHash: c.videoSessionHash,
+      citizenDid: list[0].did,
+      profileHash: c.profileHash,
+      partiesRoot: root,
+    });
+    if (!check.valid) {
+      this.logger.error(`Signature self-check failed: ${check.errors.join('; ')}`);
+      throw new BadRequestException('Invalid CA Signature');
+    }
+
+    await this.onChain('notary signature', () => this.chain.submitCASignature(c.onChainId, envelope.signature, notary.did));
+    c.caSignature = envelope.signature;
+    c.caEnvelope = JSON.stringify(envelope);
+    c.notaryDid = notary.did;
+    c.notaryAddress = notary.address;
+    c.partiesRoot = root;
+    c.state = WorkflowState.SIGNED_CA;
+    await this.cases.save(c);
+    await this.log(c.id, `notary:${notary.id}`, 'NOTARY_SIGNED', { partiesRoot: root });
+    return this.view(c, { notary });
+  }
+
+  async mintNotarization(id: string, notary: { id: string }) {
+    const c = await this.load(id);
+    if (c.state !== WorkflowState.SIGNED_CA) throw new BadRequestException('Invalid state transition to MINTED');
+    if (!c.ipfsCid) throw new BadRequestException('The document has not been uploaded yet');
+    this.assertChain();
+
+    const { tokenId } = await this.onChain('mint', () => this.chain.mintNotarization(c.onChainId, c.ipfsCid));
+    c.sbtTokenId = tokenId;
+    c.state = WorkflowState.NOTARIZED_MINTED;
+
+    // The contract computed the parties root itself from what each party proved: it must equal the one the notary signed
+    const info = await this.chain.getCaseInfo(c.onChainId);
+    if (info.partiesRoot.toLowerCase() !== (c.partiesRoot ?? '').toLowerCase()) {
+      this.logger.error(`Case ${c.id}: parties root on-chain ${info.partiesRoot} differs from the signed one ${c.partiesRoot}`);
+      await this.log(c.id, 'system', 'PARTIES_ROOT_MISMATCH', { onChain: info.partiesRoot, signed: c.partiesRoot });
+    }
+    const saved = await this.saveWithCertificateNumber(c);
+    await this.log(c.id, `notary:${notary.id}`, 'MINTED', { tokenId, certificateNumber: saved.certificateNumber });
+    return this.view(saved, { notary });
+  }
+
+  /** The next free number of the year over BOTH tables (the original flow and cases share the CC-<year>-<seq> space). */
+  private async nextCertificateNumber(): Promise<string> {
+    const prefix = `CC-${new Date().getFullYear()}-`;
+    const rows: { n: string | null }[] = await this.cases.manager.query(
+      `SELECT MAX(n) AS n FROM (SELECT "certificateNumber" AS n FROM "cases" WHERE "certificateNumber" LIKE ? UNION ALL SELECT "certificateNumber" AS n FROM "notarization_requests" WHERE "certificateNumber" LIKE ?)`,
+      [`${prefix}%`, `${prefix}%`],
+    );
+    const last = rows[0]?.n;
+    const seq = last ? parseInt(last.slice(prefix.length), 10) + 1 : 1;
+    return `${prefix}${String(seq).padStart(6, '0')}`;
+  }
+
+  private async saveWithCertificateNumber(c: CaseEntity) {
+    if (c.certificateNumber) return this.cases.save(c);
+    for (let attempt = 0; ; attempt++) {
+      c.certificateNumber = await this.nextCertificateNumber();
+      try {
+        return await this.cases.save(c);
+      } catch (err: any) {
+        if (!/UNIQUE|unique|duplicate/i.test(err?.message || '') || attempt >= 5) {
+          c.certificateNumber = null;
+          throw err;
+        }
+      }
+    }
+  }
+
+  // ---- the document ------------------------------------------------------------------------------
+
+  async storeDocument(id: string, file: { buffer: Buffer }, actor: Actor) {
+    const c = await this.load(id);
+    this.assertCanRead(c, actor);
+    if (actor.citizen) this.partyOf(await this.partiesOf(c.id), actor);
+    if (!OPEN_FOR_DOCUMENT.includes(c.state)) throw new BadRequestException('This case no longer accepts the document');
+    if (c.ipfsCid) throw new ConflictException('The document for this case was already uploaded');
+    if (!file?.buffer?.length) throw new BadRequestException('No file provided');
+    const hash = '0x' + createHash('sha256').update(file.buffer).digest('hex');
+    if (hash !== c.docHash) throw new BadRequestException('This file is not the document the case was created for (hash mismatch)');
+    const stored = await this.storage.put(file.buffer, `case:${c.id}`);
+    c.ipfsCid = stored.cid;
+    c.docSize = file.buffer.length;
+    c.docBackend = stored.backend;
+    await this.cases.save(c);
+    await this.log(c.id, actor.notary ? `notary:${actor.notary.id}` : `party:${actor.citizen!.address}`, 'DOCUMENT_STORED', { size: c.docSize });
+    return this.view(c, actor);
+  }
+
+  async readDocument(id: string, actor: Actor): Promise<Buffer> {
+    const c = await this.load(id);
+    this.assertCanRead(c, actor);
+    if (actor.citizen) this.partyOf(await this.partiesOf(c.id), actor);
+    if (!c.ipfsCid) throw new NotFoundException('No document has been uploaded for this case');
+    try {
+      return await this.storage.get(c.ipfsCid, `case:${c.id}`);
+    } catch (err: any) {
+      this.logger.error(`Document read failed for case ${id}: ${err.message}`);
+      throw new ServiceUnavailableException('The stored document could not be read or failed its integrity check');
+    }
+  }
+
+  // ---- reads -------------------------------------------------------------------------------------
+
+  async getCase(id: string, actor?: Actor) {
+    const c = await this.load(id);
+    this.assertCanRead(c, actor);
+    return this.view(c, actor);
+  }
+
+  /** For a party's room page: the case and which seat the token holder occupies. */
+  async getByRoom(roomId: string, actor?: Actor) {
+    const seat = await this.parties.findOne({ where: { videoRoomId: roomId } });
+    if (!seat) throw new NotFoundException('No case for this room');
+    const c = await this.load(seat.caseId);
+    this.assertCanRead(c, actor);
+    if (actor?.citizen && actor.citizen.roomId !== roomId) throw new ForbiddenException('This room belongs to another party');
+    return { ...(await this.view(c, actor)), room: { position: seat.position, role: seat.role } };
+  }
+
+  async list() {
+    const all = await this.cases.find({ order: { createdAt: 'DESC' } });
+    return Promise.all(all.map((c) => this.view(c, { notary: { id: 'list' } })));
+  }
+
+  async eventsOf(id: string, actor: Actor) {
+    const c = await this.load(id);
+    this.assertCanRead(c, actor);
+    return this.events.find({ where: { caseId: id }, order: { id: 'ASC' } });
+  }
+
+  // ---- public verification --------------------------------------------------------------------------
+
+  /** Verify a case certificate by its public number (CC-2026-000001). */
+  async verify(input: string) {
+    if (!CERTIFICATE_NUMBER_RE.test(input)) throw new NotFoundException(`No notarization found for ${input}`);
+    const c = await this.cases.findOne({ where: { certificateNumber: input.toUpperCase() } });
+    if (!c || !c.sbtTokenId) throw new NotFoundException(`No notarization found for certificate ${input}`);
+    const list = await this.partiesOf(c.id);
+    const profile = findProfile(c.profileId);
+
+    let valid = c.state === WorkflowState.NOTARIZED_MINTED && (!c.expiresAt || c.expiresAt.getTime() > Date.now());
+    let source: 'blockchain' | 'database' = 'database';
+    let record: any = null;
+    let onChainSignature: string | undefined;
+    if (this.chain.isConnected) {
+      try {
+        const sbt = await this.chain.getSBTRecord(c.sbtTokenId);
+        if (!sbt || String(sbt.docHash).toLowerCase() !== c.docHash.toLowerCase()) {
+          throw new NotFoundException(`Certificate ${input} is not recorded on the current blockchain`);
+        }
+        record = sbt;
+        onChainSignature = sbt.notarySignature;
+        valid = (await this.chain.isValid(c.onChainId)) && sbt.status === 'ACTIVE';
+        source = 'blockchain';
+      } catch (err: any) {
+        if (err instanceof NotFoundException) throw err;
+        this.logger.warn(`On-chain lookup failed: ${err.message}`);
+      }
+    }
+    if (!record) {
+      record = {
+        docHash: c.docHash,
+        videoSessionHash: c.videoSessionHash,
+        ipfsCid: c.ipfsCid,
+        notaryDid: c.notaryDid,
+        citizenDid: list[0]?.did,
+        documentType: profile?.name ?? c.profileId,
+        digitalTimestamp: c.updatedAt,
+        status: c.state,
+        legalReference: 'Luật Công chứng 2024',
+      };
+    }
+
+    let caValidation: any = null;
+    if (c.caEnvelope) {
+      try {
+        const envelope: CaEnvelope = JSON.parse(c.caEnvelope);
+        caValidation = await this.pki.validateEnvelope(envelope, {
+          requestId: c.id,
+          docHash: c.docHash,
+          videoSessionHash: c.videoSessionHash,
+          citizenDid: list[0]?.did,
+          profileHash: c.profileHash,
+          partiesRoot: c.partiesRoot,
+        });
+        if (onChainSignature !== undefined) {
+          caValidation.matchesOnChain = String(onChainSignature).replace(/^0x/, '').toLowerCase() === envelope.signature.toLowerCase();
+          if (!caValidation.matchesOnChain) {
+            caValidation.valid = false;
+            caValidation.errors = [...caValidation.errors, 'Signature differs from the one recorded on-chain'];
+          }
+        }
+      } catch {
+        caValidation = { valid: false, errors: ['Stored signature could not be read'] };
+      }
+    }
+    const videoSessions = await Promise.all(list.map((p) => this.sessions.getEvidence(p.videoRoomId)));
+    const sigs = await this.signatures.find({ where: { caseId: c.id } });
+    return {
+      source,
+      tokenId: c.sbtTokenId,
+      certificateNumber: c.certificateNumber,
+      record,
+      valid,
+      caValidation,
+      videoSession: videoSessions[0] ?? null,
+      case: {
+        profileId: c.profileId,
+        profileVersion: c.profileVersion,
+        profileHash: c.profileHash,
+        partiesRoot: c.partiesRoot,
+        expiresAt: c.expiresAt,
+        expired: !!c.expiresAt && c.expiresAt.getTime() <= Date.now(),
+        // Roles and whether each party signed: who the parties are is not public
+        parties: list.map((p) => ({ role: p.role, signed: sigs.some((s) => s.position === p.position) })),
+        videoSessions: videoSessions.filter(Boolean).length,
+      },
+    };
+  }
+}

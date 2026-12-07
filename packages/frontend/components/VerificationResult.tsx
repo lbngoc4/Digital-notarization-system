@@ -15,9 +15,11 @@ export interface VerificationData {
   signature?: { valid: boolean; ca?: string; signer?: string; errors: string[] };
   /** Sealed video session evidence */
   video?: { seconds: number };
+  /** Multi-party case: the rules it ran under, its end of validity, and each role with whether it signed (no names) */
+  caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[] };
 }
 
-type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'notfound' } | { state: 'error' };
+type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
 
 const caName = (did?: string) => {
   const m = did?.match(/vnpt|viettel|misa/i);
@@ -39,6 +41,12 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
         tone: 'border-status-warning/40',
         title: 'Certificate revoked',
         text: 'This certificate was issued before but is no longer valid.',
+      },
+      expired: {
+        icon: <AlertTriangle className="w-10 h-10 text-status-warning shrink-0" />,
+        tone: 'border-status-warning/40',
+        title: 'Certificate expired',
+        text: 'This certificate was issued and has not been revoked, but its period of validity has ended.',
       },
       error: {
         icon: <AlertTriangle className="w-10 h-10 text-status-warning shrink-0" />,
@@ -67,6 +75,12 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
     ['Notarized on', d.timestamp ? new Date(d.timestamp * 1000).toLocaleString('en-US') : '—'],
     ['Notary', ca ? `Signed via ${ca}` : d.notaryDid ? 'Confirmed' : '—'],
     ['Requested by', shortId(d.citizenDid) || '—'],
+    ...(d.caseInfo
+      ? ([
+          ['Parties', d.caseInfo.parties.map((p) => `${p.role.replace(/_/g, ' ').toLowerCase()}: ${p.signed ? 'signed' : 'not signed'}`).join(' · ')],
+          ['Valid until', d.caseInfo.expiresAt ? new Date(d.caseInfo.expiresAt).toLocaleDateString('en-US') : 'No end date'],
+        ] as [string, string][])
+      : []),
     ...(d.video ? ([['Video session', `${d.video.seconds}s recorded with both parties present`]] as [string, string][]) : []),
   ];
   const tech: [string, string | undefined][] = [

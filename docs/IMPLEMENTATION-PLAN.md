@@ -1,0 +1,238 @@
+# Kế hoạch hoàn thiện hệ thống theo các case công chứng
+
+> Viết cho: tác giả luận văn, để quyết định phạm vi và thứ tự làm. Dựa trên [NOTARIZATION-CASES-V2.md](NOTARIZATION-CASES-V2.md) (căn cứ pháp lý) và trạng thái code hiện tại. **GĐ 1 đã làm xong (xem mục 9); các giai đoạn còn lại chưa làm.**
+>
+> **Quy ước:** "ước lượng công" là ước đoán thô của tôi (S ≈ 1–2 ngày, M ≈ 3–5 ngày, L ≈ 1–2 tuần cho một người), chưa đo; dùng để so sánh tương đối, không phải cam kết. Các ô **[Quyết định]** là chỗ cần bạn chọn trước khi làm.
+
+---
+
+## 1. Hiện trạng code (cơ sở của kế hoạch)
+
+| Thành phần | Hiện có | Giới hạn liên quan đến các case |
+|---|---|---|
+| Contract [NotarizationWorkflow.sol](../packages/smart-contracts/contracts/NotarizationWorkflow.sol) | 5 trạng thái (`INITIATED → VIDEO_VERIFIED → SIGNED_CA → NOTARIZED_MINTED`, `REVOKED`); `initiateRequest` nhận **một** proof ZKP; `activeRequestOf[docHash]`; `revokeNotarization` chỉ **admin** | Một bên; không có loại giao dịch (chỉ chuỗi `documentType`); không có bên thứ hai, chữ ký các bên, thời hạn chờ, kênh; thu hồi không theo vai |
+| SBT [NotarizationSBT.sol](../packages/smart-contracts/contracts/NotarizationSBT.sol) | một token/yêu cầu, bất chuyển nhượng, `tokenURI` tự sinh JSON | Một chủ sở hữu; metadata cùng khuôn cho mọi loại |
+| Backend | Module: `auth`, `identity` (VC/ZKP), `notarization`, `session` (video), `pki`, `storage`, `signaling`, `blockchain`. Thực thể: `notarization_requests`, `session` | Một bảng phẳng, một người dân; không có Party, Signature, Evidence, Notice, ExternalCheck |
+| Frontend | `/citizen/{login,request,room,wallet}`, `/notary/{login,dashboard,room}`, `/verify` | Luồng cố định; danh sách loại tài liệu chỉ là nhãn |
+| ZKP | Một circuit: đủ 18 tuổi, gắn ví + DID, issuer EdDSA | Đủ cho mọi case "một bên, vị thành niên"; không có thuộc tính khác |
+| Chi phí (đã đo) | Cả luồng ≈ 1,31 triệu gas; `initiateRequest` ≈ 498 nghìn | Nhiều bên mà mỗi bên kiểm proof on-chain: ≈ 0,5 triệu gas/bên |
+
+---
+
+## 2. Mục tiêu và nguyên tắc
+
+**Mục tiêu luận văn (cách phát biểu an toàn):** *một giao thức công chứng điện tử dùng chung, cấu hình theo loại giao dịch bằng "case profile", chứng minh trên 5 case đại diện cho các khác biệt cấu trúc của luật Việt Nam.* Không tuyên bố tuân thủ pháp luật hay có giá trị pháp lý (xem [THESIS-NOTES.md](THESIS-NOTES.md) mục 5).
+
+**Nguyên tắc:**
+1. **Luật quyết định cấu hình, code không hard-code luật.** Mỗi quy tắc pháp lý (kênh được phép, số bên, bước chờ, giấy tờ) nằm trong profile có dẫn chiếu Điều khoản, kiểm tra ở **cả backend lẫn contract** khi quy tắc mang tính chặn.
+2. **Ghi trung thực phần giả lập.** Chữ ký số người dân, CSDL tài sản/hộ tịch, CA, dấu thời gian: đều giả lập, ghi rõ trong bảng "thật/giả lập".
+3. **Làm ít case nhưng phủ đủ khác biệt**, mỗi case có test dương **và test âm** (hệ thống từ chối đúng).
+4. **Đi từ khoảng trống chung đến case riêng:** khoảng trống chung (chữ ký các bên, nhiều bên) giải trước vì mọi case phụ thuộc.
+
+---
+
+## 3. Chọn case
+
+### 3.1 Làm (5 case chính + 1 hệ quả)
+
+| Ưu tiên | Case | Khác biệt cấu trúc mà nó chứng minh | Căn cứ |
+|---|---|---|---|
+| 1 | **POA — Hợp đồng ủy quyền** (C3) | 2 bên bất đối xứng; **chứng nhận hai đợt** (bên ủy quyền, rồi bên nhận ủy quyền, có thể khác nơi); thu hồi bởi đúng bên | Luật CC Điều 57, 53 |
+| 2 | **REAL_ESTATE_SALE — Mua bán bất động sản** (C1) | ≥ 2 bên (+ vợ/chồng); **kiểm tra ngoài** (tài sản, ngăn chặn); một tài sản một công chứng hiệu lực; ký từng trang | Điều 42, 44, 66 |
+| 3 | **WILL — Di chúc** (C4) | **kênh bị cấm** (trực tuyến); một bên **không ủy quyền**; nội dung kín; từ chối khi nghi cưỡng ép; hạn 3 tháng ca nguy cấp | Luật CC Điều 58; NĐ104 Điều 48(2) |
+| 4 | **INHERITANCE_DIVISION — Phân chia di sản** (C6) | **bước chờ niêm yết 15 ngày** có sự kiện ngoài (xác nhận UBND, khiếu nại → tạm dừng); mọi người thừa kế cùng ký | Luật CC Điều 59; NĐ104 Điều 44 |
+| 5 | **CERTIFIED_COPY / SIGNATURE_CERT — Chứng thực nhẹ** (C11, C12) | **luồng nhẹ**: không soạn thảo, ghi sổ theo năm, **không mint SBT đầy đủ**; và quy tắc **chặn chứng thực chữ ký cho giao dịch** | NĐ23 Điều 20, 24, 25; NĐ280 |
+| hệ quả | **Vòng đời** (C14): sửa/hủy bởi **tất cả người đã ký**, sửa lỗi kỹ thuật, cấp bản sao có điều kiện | Văn bản sửa/hủy là **bản đính kèm** luôn hiện cùng bản gốc | Luật CC Điều 52, 53, 69; NĐ104 Điều 47(5)(6) |
+
+### 3.2 Không làm (nêu là hướng mở rộng, cùng khuôn profile)
+C2 thế chấp, C4 gửi giữ/công bố di chúc (C5), C7 từ chối di sản, C8 tài sản vợ chồng, C9 động sản, C10 doanh nghiệp, C13 chữ ký người dịch, C15 chứng thực giao dịch (ngoài phạm vi công chứng viên). Mỗi cái chỉ cần thêm một profile nếu khung đã đúng; C5 (khóa theo sự kiện) cần cơ chế khóa chưa có, nên để sau.
+
+### 3.3 Bỏ ngay
+- Nhãn `MARRIAGE_CERTIFICATE` (không phải đối tượng công chứng giao dịch).
+- Hành vi `WILL` chạy kênh trực tuyến (trái Điều 48(2) NĐ104).
+
+---
+
+## 4. Thiết kế mục tiêu
+
+### 4.1 Case profile (cấu hình, có phiên bản)
+
+Một profile là dữ liệu, **băm lên chain** khi đăng ký để có bằng chứng "case này chạy theo quy tắc phiên bản X".
+
+```
+CaseProfile {
+  id, version
+  legalBasis[]             // "Luật CC 2024 Đ58", "NĐ104 Đ48(2)", ...
+  channels[]               // IN_PERSON | E_DIRECT | E_REMOTE
+  parties[]                // { role, min, max, requiredProof, canBeRepresented }
+  requiredDocuments[]      // theo Điều 42(1); đánh dấu "khai thác được từ CSDL"
+  externalChecks[]         // ASSET_REGISTRY | DEATH_CERT | KINSHIP | ...
+  steps[]                  // thứ tự, bước tùy chọn, bước chờ {NOTICE_PERIOD, 15d}
+  signing                  // PARALLEL | SEQUENTIAL_ASYNC | SINGLE
+  signPerPage              // true/false
+  witnessRule / interpreterRule
+  videoPolicy              // BẮT BUỘC? tách phiên riêng từng bên?
+  evidencePhotoRequired    // ảnh người ký (Điều 46 NĐ104)
+  output                   // FULL_CERT (SBT) | LIGHT_RECORD (sổ, hash trong lô)
+  publicMetadata           // trường được công khai (di chúc: tối thiểu)
+  revocation               // ai được thu hồi / sửa: ALL_SIGNERS | ISSUER | COURT
+  retentionYears           // 30 (BĐS) | 10 (khác); di chúc [Chưa có]
+}
+```
+
+### 4.2 Mô hình dữ liệu (backend)
+
+Thay bảng phẳng `notarization_requests` bằng nhóm bảng; **giữ migration cũ**, thêm migration mới, ánh xạ dữ liệu cũ vào profile `LEGACY_SINGLE`.
+
+| Bảng | Vai trò | Trường chính |
+|---|---|---|
+| `case` | một hồ sơ | `id, profileId, profileVersion, channel, state, assetRef, createdAt, effectiveAt, certificateNumber, onChainId, docHash, docCid` |
+| `case_party` | một bên (nhiều dòng/case) | `caseId, role, did, address, zkpProof, commitment, joinedAt, status` |
+| `case_signature` | chữ ký **của bên** vào nội dung | `partyId, docHash, scheme, signature, signedAt, pageHashes[]` |
+| `case_evidence` | ảnh người ký, video, ảnh nhân chứng | `caseId, partyId?, kind (PHOTO/VIDEO), hash, cid, capturedAt` |
+| `case_check` | kết quả kiểm tra ngoài | `caseId, kind, source, result, evidenceRef, checkedAt` (nguồn **giả lập**, ghi rõ) |
+| `case_notice` | niêm yết | `caseId, location, startsAt, endsAt, confirmedAt, complaintRef` |
+| `case_event` | nhật ký (append-only) | `caseId, actor, type, payload, at` |
+| `case_link` | quan hệ giữa hồ sơ | `fromCaseId, toCaseId, kind (AMENDS/CORRECTS/REVOKES/REPLACES)` |
+| `notary_org` | tổ chức hành nghề | `id, name, orgCertificate` (chữ ký thứ hai theo Điều 64 Luật CC) |
+| `register_entry` | sổ công chứng/chứng thực | `year, bookNo, seq, kindCode, caseId` (mở rộng `certificateNumber` hiện có) |
+
+### 4.3 Máy trạng thái (tổng quát hóa)
+
+Các trạng thái chung (profile quyết định bước nào áp dụng):
+
+`DRAFT → PARTIES_JOINING → REVIEW (kiểm tra hồ sơ, tra ngoài) → [NOTICE_PERIOD] → READY_TO_SIGN → SIGNING (từng bên, đủ bên) → NOTARY_SEALED (CCV ký + tổ chức ký + dấu thời gian) → ISSUED → (AMENDED | REVOKED)`  
+Nhánh: `REJECTED` (từ chối có lý do, Điều 42(2)), `ON_HOLD` (tạm dừng khi có khiếu nại, Điều 44(6) NĐ104), `EXPIRED` (di chúc nguy cấp quá 3 tháng, Điều 58(3)).
+
+So với hiện tại: `INITIATED≈PARTIES_JOINING`, `VIDEO_VERIFIED≈SIGNING`, `SIGNED_CA≈NOTARY_SEALED`, `NOTARIZED_MINTED≈ISSUED`.
+
+### 4.4 Thay đổi hợp đồng thông minh
+
+| # | Thay đổi | Lý do (case) | Ghi chú |
+|---|---|---|---|
+| S1 | `profileId` + `profileHash` trong `NotarizationRequest`; contract giữ **sổ đăng ký profile** (admin đăng ký, băm) | mọi case | Chứng minh "quy tắc nào đã áp dụng" |
+| S2 | **Kênh** (`channel`) lưu on-chain; `require(channel allowed by profile)`; WILL cấm `E_REMOTE` | WILL | Chặn ở lớp quy tắc cứng, có test âm |
+| S3 | **Nhiều bên:** `joinRequest(requestId, role, proof…)` mỗi bên kiểm proof; trạng thái `PARTIES_JOINING` đến khi đủ số bên tối thiểu của profile | POA, SALE, INHERITANCE | ≈ 0,5 triệu gas/bên **[Quyết định 3]** |
+| S4 | **Chữ ký bên:** `submitPartySignature(requestId, partyIdx, sig)` theo EIP-712 trên `docHash`; chỉ ví của bên đó ký được; mint chỉ khi **mọi bên đã ký** | mọi case nhiều bên | Giả lập chữ ký số theo Điều 50 NĐ104 bằng chữ ký ví (ghi rõ) |
+| S5 | **Bước chờ:** `noticeStart`, `noticeEnd`, `confirmNotice(requestId)` (vai oracle/UBND giả lập), `raiseComplaint(requestId)` → `ON_HOLD`; `proceed` chỉ sau `noticeEnd` và không có khiếu nại | INHERITANCE | Thời gian lấy từ `block.timestamp` |
+| S6 | **Khóa theo tài sản:** `activeRequestOf` đổi khóa từ `docHash` sang `assetKey` (băm định danh tài sản) khi profile có `assetRef` | SALE | Một tài sản một công chứng hiệu lực đúng nghĩa |
+| S7 | **Thu hồi/sửa theo vai:** `proposeAmendment` + `approveAmendment` mọi người đã ký; `REPLACES`/`AMENDS` liên kết, **không sửa bản gốc**; admin chỉ thu hồi theo quyết định tòa (có tham chiếu) | vòng đời, POA | Khớp Điều 53 Luật CC, Điều 47(6) NĐ104 |
+| S8 | **Hạn hiệu lực:** `expiresAt` (ủy quyền có hạn; di chúc nguy cấp 3 tháng) | POA, WILL | `isValid()` tính theo thời gian |
+| S9 | **Chữ ký thứ hai phía công chứng:** `orgSignature` (tổ chức) bên cạnh `notaryDid` | mọi case | Điều 64 Luật CC; off-chain kiểm, hash on-chain |
+| S10 | **Chứng nhận nhẹ:** `anchorBatch(merkleRoot, count)` cho CERTIFIED_COPY, không mint SBT | CERTIFIED | Giảm gas; mỗi bản sao có Merkle proof |
+| S11 | **SBT metadata theo profile:** `publicMetadata` chỉ gồm trường được phép; di chúc: không lộ bên, tài sản | WILL | Sửa `tokenURI` |
+| S12 | Giữ nguyên: pause, admin hai bước, SBT bất chuyển nhượng, `REVOKED` | — | Không phá vỡ test hiện có |
+
+**Quyết định thiết kế quan trọng:** **một SBT cho một hồ sơ** (chủ sở hữu = bên khởi tạo; danh sách bên ghi trong record bằng `partiesRoot` Merkle), thay vì mint cho từng bên (nhân gas theo số bên và phơi bày danh sách bên). **[Quyết định 4]**
+
+### 4.5 Thay đổi quy trình backend
+
+| Module | Thay đổi |
+|---|---|
+| `notarization` | Tách thành `case` (vòng đời) + `profile` (đăng ký, kiểm tra quy tắc) + `signing` (chữ ký bên, từng trang) + `notice` + `checks` (ExternalCheck giả lập) + `amendment`. Controller mới theo hành động: `join`, `check`, `notice/confirm`, `sign`, `seal`, `issue`, `amend`, `reject` |
+| `identity` | Cho phép nhiều bên mỗi bên một proof; giữ circuit tuổi (đủ cho mọi case trong phạm vi); chuẩn bị giao diện "nguồn dữ liệu được khai thác" (Điều 42(1) Luật CC, Điều 9(8)(9) NĐ280) |
+| `session` | **Phiên theo bên** (không chỉ theo yêu cầu); **chụp ảnh khoảnh khắc ký** (Điều 46 NĐ104: ảnh bắt buộc, video tùy chọn); vai `WITNESS`, `INTERPRETER` |
+| `pki` | Thêm **chứng thư tổ chức** (chữ ký thứ hai) và **dấu thời gian giả lập** kiểu RFC 3161 (ghi rõ giả lập) |
+| `storage` | Chính sách lưu theo profile (`retentionYears`); chuẩn bị khóa theo sự kiện (chỉ thiết kế, chưa làm) |
+| `auth` | Vai `ORG`, `WITNESS`, `UBND_ORACLE` (giả lập, chỉ cho `notice/confirm`) |
+| `blockchain` | Bao gói các hàm S1–S11; đối soát (`reconcile`) mở rộng cho nhiều bên |
+
+### 4.6 Thay đổi giao diện
+
+| Màn hình | Thay đổi |
+|---|---|
+| `/citizen/request` | Chọn **loại giao dịch** (profile) → form động theo profile (bên, giấy tờ, kênh); **không còn "Document type" nhãn tự do** |
+| `/citizen/room` | Người dân **đọc nội dung**, **ký từng trang** (chữ ký ví EIP-712), thấy trạng thái các bên khác |
+| `/notary/dashboard` | Lọc theo profile/trạng thái; hàng đợi **kiểm tra hồ sơ**, **niêm yết đang chờ**, **tạm dừng** |
+| `/notary/room` | Bảng kiểm tra theo profile (từ `requiredDocuments`, `externalChecks`); nút **từ chối + lý do**; **kiểm tra tự nguyện/năng lực** là mục bắt buộc có ghi nhận |
+| `/verify` | Hiển thị theo `publicMetadata`; hiển thị **bản sửa/hủy đính kèm** cùng bản gốc; QR |
+| Mới: `/notice/[id]` | Trang niêm yết giả lập UBND (xem, nộp khiếu nại) cho INHERITANCE |
+
+---
+
+## 5. Lộ trình theo giai đoạn
+
+Mỗi giai đoạn **kết thúc ở trạng thái chạy được và có test**, để luận văn luôn có bản dùng được.
+
+| GĐ | Nội dung | Deliverable | Test âm điển hình | Công |
+|---|---|---|---|---|
+| **0 — Dọn nền** | Bỏ `MARRIAGE_CERTIFICATE`; chặn `WILL` ở kênh trực tuyến (tạm bằng cấu hình cứng); đổi tên "document type" thành "loại giao dịch"; ghi mục "pháp lý" vào README theo [NOTARIZATION-CASES-V2.md](NOTARIZATION-CASES-V2.md) | Không đổi kiến trúc | WILL qua kênh từ xa bị từ chối | S |
+| **1 — Khung profile + nhiều bên** | S1, S3, S4 (+ bảng `case_party`, `case_signature`, `case_event`); profile đăng ký; **POA** end-to-end (hai bên, ký nối tiếp, hạn hiệu lực S8) | POA chạy; luồng cũ chuyển thành profile `LEGACY_SINGLE` | Mint khi thiếu chữ ký một bên; bên không có trong danh sách ký | **L** |
+| **2 — Chữ ký công chứng đầy đủ** | S9 (tổ chức), dấu thời gian giả lập, ảnh người ký (`case_evidence`), từ chối có lý do, gửi bản điện tử (email giả lập), QR | Bản chứng nhận có đủ phần theo Điều 52 NĐ104 (phần mô phỏng được) | Hiệu lực khi chỉ có một chữ ký (CCV mà không có tổ chức) bị từ chối | M |
+| **3 — SALE** | S6 (khóa theo tài sản), `case_check` + `AssetRegistryMock` (tình trạng/ngăn chặn/thế chấp), ký từng trang | Mua bán BĐS, có trường hợp tài sản bị ngăn chặn | Tài sản bị ngăn chặn bị từ chối; hai công chứng cùng tài sản bị chặn (đổi `docHash`, vẫn cùng tài sản) | M–L |
+| **4 — WILL** | S2 (kênh chặn on-chain), S11 (metadata kín), từ chối khi nghi cưỡng ép (mục kiểm tra bắt buộc), vai `WITNESS`, hạn 3 tháng (S8) | Di chúc chạy ở `IN_PERSON/E_DIRECT`; `E_REMOTE` bị chặn | Gọi trực tuyến bị revert on-chain; nhân chứng vắng mặt khi bắt buộc | M |
+| **5 — INHERITANCE** | S5 (bước chờ, khiếu nại, tạm dừng), `case_notice`, trang `/notice/[id]`, `UBND_ORACLE` giả lập, hồ sơ chứng tử giả lập | Phân chia di sản có niêm yết 15 ngày | Công chứng **trước khi hết 15 ngày** bị chặn; khiếu nại giữa chừng → `ON_HOLD`; thiếu một người thừa kế ký | **L** |
+| **6 — CERTIFIED + vòng đời** | S10 (lô), `register_entry`, luồng nhẹ; chặn chứng thực chữ ký cho giao dịch; S7 (sửa/hủy bởi tất cả người đã ký), sửa lỗi kỹ thuật, cấp bản sao có điều kiện | Chứng thực nhẹ + sửa/hủy | Hủy bởi một bên là bị chặn; chứng thực chữ ký cho hợp đồng bị chặn | M–L |
+| **7 — Đánh giá và viết** | Bộ kịch bản E2E âm/dương cho 5 case; đo gas theo case và theo số bên; cập nhật `THESIS-NOTES` (bảng thật/giả lập, mô hình đe dọa mới) | Chương đánh giá | — | M |
+
+**Tổng ước lượng thô:** vài tuần cho một người làm toàn thời gian; GĐ 1 và GĐ 5 là hai khối rủi ro lớn nhất (đổi dữ liệu và contract; bước chờ có sự kiện ngoài).
+
+**Thứ tự có thể cắt:** nếu thiếu thời gian, giữ **GĐ 0–1, 4, 5** (POA, WILL, INHERITANCE đã đủ ba mẫu quy trình khác nhau: ký nối tiếp, chặn kênh, bước chờ) và rút GĐ 3, 6 xuống phần thiết kế. Không nên cắt GĐ 1 và 2 vì mọi case dựa trên chúng.
+
+---
+
+## 6. Mô hình đe dọa và phần "thật/giả lập" sau thay đổi
+
+**Thêm vào bảng thật/giả lập** (THESIS-NOTES mục 2):
+
+| Thành phần mới | Trạng thái |
+|---|---|
+| Profile, máy trạng thái, kiểm tra kênh, bước chờ, khóa theo tài sản, nhiều bên | **[Thật]** (code + test) |
+| Chữ ký bên bằng EIP-712 | **[Thật]** (mật mã) / **[Giả lập]** (không phải chữ ký số theo luật, Điều 50 NĐ104) |
+| `AssetRegistryMock`, xác nhận hộ tịch, `UBND_ORACLE` | **[Giả lập]** |
+| Chữ ký tổ chức, dấu thời gian | **[Giả lập]** (CA và TSA tự sinh) |
+| Mô hình "trực tuyến" | **[Giả lập]**: Điều 53 NĐ104 là cầu giữa các công chứng viên tại các điểm cầu; hệ thống mô phỏng một công chứng viên **[Quyết định 1]** |
+
+**Mối đe dọa mới cần phân tích (thêm T20…):** một bên bị ép ký (phiên riêng, câu hỏi tự nguyện); một người thừa kế bị bỏ sót (danh sách phải đủ, khiếu nại); oracle giả lập bị lạm dụng (giả xác nhận niêm yết); lách kênh cấm (đổi `channel` sau khi tạo); sửa/hủy một bên; liên kết người dùng qua nhiều case (commitment ổn định, đã có trong T15).
+
+---
+
+## 7. Các điểm cần bạn quyết định trước khi làm
+
+| # | Quyết định | Lựa chọn | Khuyến nghị của tôi |
+|---|---|---|---|
+| **1** | **Mô hình kênh.** Luật: điện tử **trực tiếp** (các bên có mặt tại tổ chức) hoặc **trực tuyến qua điểm cầu của các công chứng viên** (Điều 53 NĐ104). Hệ thống hiện: người dân ở nhà, một công chứng viên. | (a) Giữ mô hình hiện tại, ghi rõ "đơn giản hóa Điều 53"; (b) Thêm kênh `E_DIRECT` (người dân ngồi tại văn phòng, dùng máy của tổ chức) và `E_REMOTE` mô phỏng điểm cầu (mỗi bên một công chứng viên); (c) chỉ `E_DIRECT` | **(a) cho tất cả case + (c) làm kênh chuẩn cho WILL và chứng thực nhẹ.** (b) quá nặng cho phạm vi luận văn; nêu là hướng mở rộng |
+| **2** | **Chữ ký số người dân:** giữ chữ ký ví EIP-712 và ghi giả lập, hay mô phỏng chứng thư số cấp qua VNeID (Điều 50(2) NĐ104)? | giữ ví / mô phỏng CA cấp tức thời | **Giữ ví EIP-712**, ghi rõ giả lập. Mô phỏng CA cấp tức thời có thể làm ở GĐ 2 nếu còn thời gian |
+| **3** | **Kiểm proof ZKP mỗi bên on-chain** (≈ 0,5 triệu gas/bên) hay chỉ ở backend và ghi commitment on-chain | on-chain mỗi bên / chỉ bên khởi tạo on-chain | **On-chain mọi bên** cho thesis (tính toàn vẹn quan trọng hơn gas); đo và công bố gas theo số bên |
+| **4** | **SBT một hồ sơ hay mỗi bên** | một / nhiều | **Một SBT mỗi hồ sơ**, `partiesRoot` |
+| **5** | **Phạm vi case:** 5 case chính (khuyến nghị) hay thu hẹp còn 3 (POA, WILL, INHERITANCE) | 5 / 3 | 5 nếu có đủ thời gian; **3 là mức tối thiểu có giá trị** |
+| **6** | **Có làm khảo sát/phỏng vấn công chứng viên** trước GĐ 3 để xác nhận bước thực tế | có / không | **Có** (xem NOTARIZATION-CASES-V2 mục 7); ít nhất xác nhận hai điểm văn bản không nói rõ: phân chia di sản trực tuyến có được không; một bên trực tuyến một mình tại nhà có được không |
+
+---
+
+## 8. Việc không làm trong kế hoạch này (để khỏi hiểu nhầm)
+
+- Không tích hợp VNeID, CA, CSDL quốc gia thật.
+- Không kiểm tra sống/so khớp khuôn mặt.
+- Không xử lý lưu trữ lâu dài theo luật (30/10 năm) ngoài ghi chính sách.
+- Không có chứng thực giao dịch ở UBND (C15), không làm chữ ký người dịch (C13), không làm gửi giữ/công bố di chúc (C5).
+- Không audit hợp đồng; không triển khai mạng thật.
+
+---
+
+## 9. Kết quả GĐ 1 (khung profile + nhiều bên + POA)
+
+**Đã làm:** S1 (sổ đăng ký profile, băm quy tắc on-chain), S3 (nhiều bên, mỗi bên một proof), S4 (chữ ký EIP-712 của từng bên), S8 (hạn hiệu lực). S7 và S9 chưa làm. Luồng cũ giữ nguyên, nay là profile dựng sẵn `LEGACY_SINGLE`.
+
+| Thành phần | Thay đổi |
+|---|---|
+| Contract | `registerProfile`, `initiateCase`, `joinCase`, `submitPartySignature`, `isValid`, `getParties`; `partiesRoot` (Merkle) tính khi mint; lỗi mới dùng custom error (cần để contract còn dưới giới hạn 24 576 byte: hiện 23 230) |
+| Backend | `modules/cases` (profile, dịch vụ, controller `/api/cases/*`), 4 bảng mới `cases`, `case_parties`, `case_signatures`, `case_events` (migration mới, luồng cũ giữ nguyên bảng), phòng video **theo từng bên**, số chứng nhận dùng chung không gian `CC-<năm>-<số>` với luồng cũ |
+| Frontend | `/citizen/case/new`, `/citizen/case/[id]/join`, `/citizen/case/[id]` (đọc tài liệu, ký bằng ví), `/notary/case/[id]`, hàng đợi trên dashboard, `/verify` hiển thị vai trò + hạn |
+| Kiểm thử | contract 53 test (24 mới); backend 164 test (40 mới); E2E luồng cũ + E2E POA hai bên với chuỗi, proof và ví thật |
+
+**Chi phí gas đo được (hai bên, POA):** mở ca ≈ 843 nghìn, bên thứ hai tham gia ≈ 382 nghìn, video ≈ 152 nghìn, mỗi chữ ký bên ≈ 67 nghìn, chữ ký công chứng ≈ 137 nghìn, mint ≈ 485 nghìn; **tổng ≈ 2,13 triệu** (luồng một bên cũ ≈ 1,31 triệu). Ước lượng ban đầu "≈ 0,5 triệu/bên" đúng cho riêng bước kiểm proof; phần còn lại là lưu danh sách bên và profile.
+
+**Khác với kế hoạch (ghi rõ để khỏi hiểu nhầm):**
+1. **Danh sách bên được cố định ngay khi mở ca** (contract giữ danh sách ví được mời, `joinCase` chỉ nhận ví trong danh sách). Kế hoạch ban đầu cho bất kỳ ai có proof hợp lệ tham gia; như vậy người lạ chiếm được chỗ của bên được mời.
+2. **Không thêm trạng thái mới vào enum**: `INITIATED` = đang chờ tham gia, `VIDEO_VERIFIED` = đang ký (bên ký theo thứ tự rồi công chứng viên ký). Giữ nguyên số thứ tự trạng thái nên test cũ không đổi.
+3. **Phiên video theo bên** (mỗi bên một phòng với công chứng viên; một hash tổng hợp lên chain). Đây là cách làm khớp với tín hiệu 1-1 hiện có, chưa phải cuộc gọi nhiều người cùng lúc.
+4. **Chặn kênh (S2), bước chờ (S5), khóa theo tài sản (S6), chữ ký tổ chức (S9)** chưa làm (các GĐ sau). `channels` đã nằm trong profile và trong hash nhưng chưa được thực thi.
+5. **`partiesRoot` chưa được đưa vào metadata SBT** (SBT không đổi); nó nằm trong bản ghi của luồng và trong chữ ký công chứng viên. Chứng minh một người thuộc ca cần thêm API Merkle proof (chưa làm).
+
+**Hạn chế đã biết (cần nói thẳng trong luận văn):**
+- **Một người chiếm hai chỗ.** Cam kết danh tính là `Poseidon(citizenId, secret)` với `secret` do người dùng chọn. Contract chỉ chặn được hai chỗ dùng *cùng* cam kết; một người dùng hai `secret` khác nhau với hai ví vẫn lọt. Chặn được cần dấu định danh không phụ thuộc `secret` (ví dụ `Poseidon(citizenId, caseId)` làm tín hiệu công khai), tức là **đổi mạch và chạy lại thiết lập tin cậy**. Chưa làm.
+- **SBT lộ DID của bên mở ca** (bản ghi `citizenDid` có sẵn từ thiết kế cũ); danh sách các bên khác thì không công khai (chỉ vai trò và đã ký hay chưa).
+- **Giao diện mới chỉ được kiểm tra bằng typecheck và `next build`**, chưa thao tác thử trên trình duyệt (cuộc gọi video và ví thật). Luồng tương ứng ở backend được kiểm bằng E2E.
+- Đối soát (`reconcile`) mới chỉ bảo đảm yêu cầu của ca không bị báo "mồ côi"; chưa so sánh trạng thái từng ca với chain.
+- GĐ 0 đã làm: bỏ `MARRIAGE_CERTIFICATE` khỏi danh sách chọn; backend từ chối `WILL`, `DI_CHUC`, `MARRIAGE_CERTIFICATE` ở kênh trực tuyến (400, trước khi tiêu nonce). Nhãn hiển thị cũ trong `labels.ts` giữ lại để đọc được bản ghi cũ.

@@ -4,7 +4,7 @@ import { Search, Loader2 } from 'lucide-react';
 import { VerificationResult, VerificationData } from '@/components/VerificationResult';
 import { verifyByTokenId, verifyByDocHash } from '@/lib/api';
 
-type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'notfound' } | { state: 'error' };
+type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
 
 export default function VerifyPortal() {
   const [searchValue, setSearchValue] = useState('');
@@ -21,6 +21,10 @@ export default function VerifyPortal() {
       // "0x…" is a document code; anything else is treated as a certificate number
       const res = value.toLowerCase().startsWith('0x') ? await verifyByDocHash(value) : await verifyByTokenId(value);
       const rec = res.record || {};
+      if (res.case?.expired) {
+        setOutcome({ state: 'expired' });
+        return;
+      }
       if (rec.status && rec.status !== 'ACTIVE' && rec.status !== 'NOTARIZED_MINTED') {
         setOutcome({ state: 'revoked' });
         return;
@@ -45,6 +49,9 @@ export default function VerifyPortal() {
             ? { valid: !!res.caValidation.valid, ca: res.caValidation.caProvider, signer: res.caValidation.signer?.subject, errors: res.caValidation.errors || [] }
             : undefined,
           video: res.videoSession ? { seconds: res.videoSession.overlapSeconds } : undefined,
+          caseInfo: res.case
+            ? { profileId: res.case.profileId, expiresAt: res.case.expiresAt, parties: res.case.parties || [] }
+            : undefined,
         },
       });
     } catch (err: any) {

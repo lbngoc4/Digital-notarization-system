@@ -13,6 +13,45 @@ const WORKFLOW_ABI = [
   'function revokeNotarization(uint256 requestId, string reason) external',
   'function activeRequestOf(bytes32 docHash) external view returns (uint256)',
   'function getRequest(uint256 requestId) external view returns (tuple(uint256 id, address citizenAddress, string citizenDid, bytes32 docHash, string documentType, bytes32 citizenIdCommitmentHash, uint8 state, uint256 createdAt, uint256 updatedAt, bytes32 videoSessionHash, uint256 videoSessionStart, uint256 videoSessionEnd, bytes caSignature, address notaryAddress, string notaryDid, uint256 sbtTokenId, string ipfsCid))',
+  'function registerProfile(bytes32 profileId, string name, bytes32 profileHash, tuple(bytes32 role, uint8 min, uint8 max)[] roles, bool sequential, bool partySignatures, uint64 maxValidity) external',
+  'function getProfile(bytes32 profileId) external view returns (tuple(string name, bytes32 hash, bool registered, bool active, bool sequential, bool partySignatures, uint64 maxValidity, tuple(bytes32 role, uint8 min, uint8 max)[] roles))',
+  'function initiateCase(bytes32 profileId, bytes32 docHash, uint64 expiresAt, tuple(address wallet, bytes32 role)[] invitees, string openerDid, tuple(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) proof) external returns (uint256)',
+  'function joinCase(uint256 requestId, address wallet, string did, tuple(uint[2] pA, uint[2][2] pB, uint[2] pC, uint[7] pubSignals) proof) external',
+  'function submitPartySignature(uint256 requestId, uint256 partyIndex, bytes signature) external',
+  'function caseInfo(uint256 requestId) external view returns (bytes32 profileId, bytes32 profileHash, uint64 expiresAt, uint8 partyCount, uint8 joinedCount, uint8 signedCount, bool partySignaturesRequired, bytes32 partiesRoot)',
+  'function getParties(uint256 requestId) external view returns (tuple(address wallet, bytes32 role, bytes32 commitment, bool joined, uint64 joinedAt, uint64 signedAt, string did)[])',
+  'function isValid(uint256 requestId) external view returns (bool)',
+  'function eip712Domain() external view returns (bytes1 fields, string name, string version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] extensions)',
+  'function hasRole(bytes32 role, address account) external view returns (bool)',
+  'error BadProfileId()',
+  'error ProfileAlreadyRegistered()',
+  'error EmptyProfileHash()',
+  'error BadProfileName()',
+  'error BadRoleCount()',
+  'error EmptyRole()',
+  'error BadRoleBounds()',
+  'error DuplicateRole()',
+  'error UnknownProfile()',
+  'error ProfileIsNotActive()',
+  'error BadPartyCount()',
+  'error ExpiryInThePast()',
+  'error ValidityTooLong()',
+  'error ZeroParty()',
+  'error DuplicateParty()',
+  'error RoleNotInProfile()',
+  'error PartiesOutOfRoleOrder()',
+  'error WrongNumberOfPartiesForARole()',
+  'error RequestExpired()',
+  'error NotAnInvitedParty()',
+  'error PartyAlreadyJoined()',
+  'error SamePersonAlreadyInThisCase()',
+  'error ThisProfileHasNoPartySignatures()',
+  'error NoSuchParty()',
+  'error PartyAlreadySigned()',
+  'error NotThisPartysTurn()',
+  'error SignatureIsNotFromThisParty()',
+  'error NotAllPartiesHaveJoined()',
+  'error NotAllPartiesHaveSigned()',
   'event RequestInitiated(uint256 indexed requestId, address indexed citizen, bytes32 indexed docHash, string citizenDid)',
   'event NotarizationCompleted(uint256 indexed requestId, uint256 indexed tokenId, string citizenDid)',
 ];
@@ -25,6 +64,13 @@ const SBT_ABI = [
   'function totalSupply() external view returns (uint256)',
   'event NotarizationMinted(uint256 indexed tokenId, address indexed recipient, bytes32 indexed docHash, uint256 timestamp)',
 ];
+
+/** A readable reason for a failed contract call: decoded custom error, revert string, or the short message. */
+export function chainErrorMessage(err: any): string {
+  const name = err?.revert?.name;
+  if (name) return String(name).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  return err?.reason || err?.shortMessage || err?.message || 'unknown error';
+}
 
 @Injectable()
 export class BlockchainService implements OnModuleInit {
@@ -148,6 +194,88 @@ export class BlockchainService implements OnModuleInit {
     return { tokenId, txHash: receipt.hash };
   }
   
+  // ---- profiles and multi-party cases ---------------------------------------------------------
+
+  private requireWorkflow(): ethers.Contract {
+    if (!this.workflowContract) throw new Error('Blockchain not connected');
+    return this.workflowContract;
+  }
+
+  private requestIdOf(receipt: any): string {
+    const wf = this.requireWorkflow();
+    for (const log of receipt.logs) {
+      try {
+        const parsed = wf.interface.parseLog(log);
+        if (parsed?.name === 'RequestInitiated') return parsed.args[0].toString();
+      } catch { /* not ours */ }
+    }
+    throw new Error('RequestInitiated event not found');
+  }
+
+  /** The profile as registered on-chain, or null when it is not registered. */
+  async getProfile(profileId: string): Promise<{ name: string; hash: string; active: boolean; sequential: boolean; partySignatures: boolean; maxValidity: bigint } | null> {
+    const wf = this.requireWorkflow();
+    try {
+      const p = await wf.getProfile(profileId);
+      return { name: p.name, hash: p.hash, active: p.active, sequential: p.sequential, partySignatures: p.partySignatures, maxValidity: p.maxValidity };
+    } catch (err: any) {
+      if (err.revert?.name === 'UnknownProfile') return null;
+      throw err;
+    }
+  }
+
+  /** True when the relayer key may register profiles. */
+  async relayerIsAdmin(): Promise<boolean> {
+    const wf = this.requireWorkflow();
+    return wf.hasRole(ethers.id('ADMIN_ROLE'), await this.signer.getAddress());
+  }
+
+  async registerProfile(args: {
+    profileId: string; name: string; hash: string; roles: { role: string; min: number; max: number }[];
+    sequential: boolean; partySignatures: boolean; maxValidity: number;
+  }): Promise<string> {
+    const tx = await this.requireWorkflow().registerProfile(args.profileId, args.name, args.hash, args.roles, args.sequential, args.partySignatures, args.maxValidity);
+    return (await tx.wait()).hash;
+  }
+
+  async initiateCase(args: {
+    profileId: string; docHash: string; expiresAt: number; invitees: { wallet: string; role: string }[];
+    openerDid: string; proof: { pA: any; pB: any; pC: any; pubSignals: bigint[] };
+  }): Promise<{ requestId: string; txHash: string }> {
+    const tx = await this.requireWorkflow().initiateCase(args.profileId, args.docHash, BigInt(args.expiresAt), args.invitees, args.openerDid, args.proof);
+    const receipt = await tx.wait();
+    return { requestId: this.requestIdOf(receipt), txHash: receipt.hash };
+  }
+
+  async joinCase(requestId: string, wallet: string, did: string, proof: { pA: any; pB: any; pC: any; pubSignals: bigint[] }): Promise<string> {
+    const tx = await this.requireWorkflow().joinCase(BigInt(requestId), wallet, did, proof);
+    return (await tx.wait()).hash;
+  }
+
+  async submitPartySignature(requestId: string, partyIndex: number, signature: string): Promise<string> {
+    const tx = await this.requireWorkflow().submitPartySignature(BigInt(requestId), BigInt(partyIndex), signature);
+    return (await tx.wait()).hash;
+  }
+
+  async getCaseInfo(requestId: string) {
+    const i = await this.requireWorkflow().caseInfo(BigInt(requestId));
+    return {
+      profileId: i.profileId as string, profileHash: i.profileHash as string, expiresAt: Number(i.expiresAt),
+      partyCount: Number(i.partyCount), joinedCount: Number(i.joinedCount), signedCount: Number(i.signedCount),
+      partySignaturesRequired: i.partySignaturesRequired as boolean, partiesRoot: i.partiesRoot as string,
+    };
+  }
+
+  async isValid(requestId: string): Promise<boolean> {
+    return this.requireWorkflow().isValid(BigInt(requestId));
+  }
+
+  /** The EIP-712 domain parties sign under (name, version, chain, verifying contract). */
+  async getSigningDomain(): Promise<{ name: string; version: string; chainId: number; verifyingContract: string }> {
+    const d = await this.requireWorkflow().eip712Domain();
+    return { name: d.name, version: d.version, chainId: Number(d.chainId), verifyingContract: d.verifyingContract };
+  }
+
   /** Throws if the node cannot be reached (so callers can tell "unreachable" from "no such request"). */
   async assertReachable(): Promise<void> {
     if (!this.workflowContract) throw new Error('Blockchain not connected');

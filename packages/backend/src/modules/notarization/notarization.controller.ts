@@ -3,13 +3,18 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { InitiateRequestDto } from './dto/initiate-request.dto';
 import { ParticipantGuard } from '../auth/participant.guard';
-import { NotarizationService } from './notarization.service';
+import { CERTIFICATE_NUMBER_RE, NotarizationService } from './notarization.service';
 import { NotaryGuard } from '../auth/notary.guard';
+import { CaseService } from '../cases/case.service';
+import { NotFoundException } from '@nestjs/common';
 
 @Controller('notarization')
 @UseGuards(ThrottlerGuard)
 export class NotarizationController {
-  constructor(private readonly notarizationService: NotarizationService) {}
+  constructor(
+    private readonly notarizationService: NotarizationService,
+    private readonly caseService: CaseService,
+  ) {}
 
   // Public entry point, but the body is validated against a DTO and the caller must prove control of the wallet
   @Post('initiate')
@@ -83,7 +88,13 @@ export class NotarizationController {
 
   @Get('verify/:tokenId')
   async verifyByToken(@Param('tokenId') tokenId: string) {
-    return this.notarizationService.verifyByTokenId(tokenId);
+    try {
+      return await this.notarizationService.verifyByTokenId(tokenId);
+    } catch (err) {
+      // A certificate number can also belong to a multi-party case
+      if (err instanceof NotFoundException && CERTIFICATE_NUMBER_RE.test(tokenId)) return this.caseService.verify(tokenId);
+      throw err;
+    }
   }
 
   @Get('verify/hash/:docHash')
