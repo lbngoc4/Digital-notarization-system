@@ -388,3 +388,9 @@ Nguyên tắc: **không sửa bản gốc**; mọi thay đổi là một hồ s�
 - **Thu hồi on-chain cần relayer là admin**; nếu không, chỉ đánh dấu trong backend và trang xác minh vẫn báo không hợp lệ, nhưng chuỗi vẫn coi còn hiệu lực.
 - **Triển khai lại:** có thêm hợp đồng `CertificationAnchor`; backend chạy được không có nó (chỉ chức năng neo báo 503).
 - Giao diện mới chưa thử trên trình duyệt.
+
+---
+
+## 15. Kết quả GĐ 7 (đánh giá)
+
+Số đo gas theo loại case và theo số bên (`npm run gas:cases`), neo lô, thời gian dựng proof trên Node, mô hình đe dọa T20–T30, đối chiếu với C1–C15 và R1–R13, số kiểm tra đầu-cuối: xem [EVALUATION.md](EVALUATION.md). THESIS-NOTES đã trỏ tới đó.

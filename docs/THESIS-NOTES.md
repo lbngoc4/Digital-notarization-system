@@ -30,6 +30,7 @@ Các thành phần: `zkp-circuits` (circuit + prover/verifier), `smart-contracts
 | IPFS | **[Chưa kiểm chứng]** | Có mã ghim lên node Kubo qua HTTP API, chỉ test với node giả. Mặc định dùng kho cục bộ, không có IPFS. |
 | Blockchain | **[Giả lập]** | Hardhat node cục bộ, không có mạng công khai hay validator thật. |
 | Nền tảng công chứng điện tử theo luật | **[Chưa làm]** | Hệ thống này **không phải** nền tảng công chứng điện tử mà luật yêu cầu (xem mục 5). |
+| Profile, kênh trên chain, niêm yết, khóa tài sản, nhiều bên, neo lô Merkle (GĐ 1–6) | **[Thật]** (code, test hợp đồng và E2E); các nguồn ngoài (UBND, sổ tài sản, sổ di sản) **[Giả lập]**, nhận định của công chứng viên là bản ghi DB |
 | Kiểm tra trên trình duyệt thật | **[Chưa làm]** (tự động) | Dựng proof trong trình duyệt, ví, camera mới chỉ kiểm bằng tay. Mọi test tự động chạy ở Node. |
 
 ## 3. Mô hình đe dọa
@@ -68,6 +69,8 @@ Tuổi và số CCCD của người dân; nội dung tài liệu; bản ghi vide
 | T18 | Lộ bí mật (JWT, khóa relayer, master key) | Production không khởi động nếu thiếu/yếu/trùng giá trị đã công khai | `security.spec`, E2E | Bí mật nằm trong biến môi trường, không KMS/HSM; khóa Hardhat là công khai |
 | T19 | Quản trị contract bị lạm quyền | Admin chuyển giao hai bước có độ trễ; khóa địa chỉ workflow của SBT; pause | Contract test | Admin là một ví EOA, cần multisig |
 
+**Mối đe dọa T20–T30** (ép buộc, bỏ sót người thừa kế, giả xác nhận niêm yết, lách kênh, hủy đơn phương, chồng chéo tài sản, lạm dụng chứng thực chữ ký, sửa bản ghi nhẹ, lộ di chúc, hai ghế một người, chỉnh đồng hồ) nằm ở [EVALUATION.md](EVALUATION.md) mục 5.
+
 ### 3.4 Điều hệ thống **không** bảo vệ
 Người dân thật bị ép buộc hoặc tự nguyện cho người khác dùng thiết bị; máy của người dân bị nhiễm mã độc; issuer cấp sai thông tin; công chứng viên thật cố tình công chứng sai (hệ thống chỉ chứng minh quy trình đã diễn ra, không chứng minh nội dung hợp pháp); tấn công mạng lượng tử vào đường cong elliptic.
 
@@ -84,6 +87,8 @@ Người dân thật bị ép buộc hoặc tự nguyện cho người khác dù
 | Gas `revokeNotarization` | 79.604 | như trên |
 | Test | ZKP 12, contract 29, backend 120, E2E ~70 kiểm tra | các lệnh test trong README |
 | Kiểm tra bản thân bộ test | Phá lần lượt 9 kiểm tra bảo mật: cả 9 lần test đều đỏ | script mutation chạy một lần, không nằm trong repo |
+
+**Số đo cho các case nhiều bên, theo số bên, neo lô và thời gian dựng proof trên Node:** xem [EVALUATION.md](EVALUATION.md) mục 3–4. Bảng trên là của luồng một bên ban đầu.
 
 **Chưa đo, không được nêu như một kết quả:** thời gian dựng proof trong trình duyệt (và trên điện thoại), kích thước proving key tải về, độ trễ end-to-end, chi phí gas quy ra tiền (phụ thuộc mạng), so sánh gas với thiết kế khác, hiệu năng dưới tải. Nếu hội đồng hỏi, đây là các số cần đo thêm trên trình duyệt thật.
 

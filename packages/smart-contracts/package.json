@@ -10,6 +10,7 @@
     "deploy:hardhat": "hardhat run scripts/deploy.ts --network hardhat",
     "seed": "hardhat run scripts/seed.ts --network localhost",
     "gas": "hardhat run scripts/gas-report.ts",
+    "gas:cases": "hardhat run scripts/gas-cases.ts",
     "node": "hardhat node",
     "clean": "hardhat clean"
   },

@@ -107,3 +107,14 @@ packages/smart-contracts/deployments/*.json
 /storage/
 packages/backend/storage/
 .dev-master-key
+
+# Compiled output of packages/zkp-circuits (sources are the .ts files)
+packages/zkp-circuits/src/*.js
+packages/zkp-circuits/src/*.js.map
+packages/zkp-circuits/src/*.d.ts.map
+packages/zkp-circuits/test/*.js
+packages/zkp-circuits/test/*.js.map
+packages/zkp-circuits/test/*.d.ts
+packages/zkp-circuits/test/*.d.ts.map
+packages/zkp-circuits/src/*.d.ts
+!packages/zkp-circuits/src/modules.d.ts
