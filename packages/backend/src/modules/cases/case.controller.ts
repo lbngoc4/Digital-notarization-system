@@ -4,7 +4,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { NotaryGuard } from '../auth/notary.guard';
 import { ParticipantGuard } from '../auth/participant.guard';
 import { CaseService } from './case.service';
-import { AttestDto, ComplaintDto, ConfirmNoticeDto, CreateCaseDto, ResolveComplaintDto, JoinCaseDto, PartySignatureDto, RejectCaseDto } from './dto/case.dto';
+import { AttestDto, ComplaintDto, CopyDto, CorrectionDto, CourtRevokeDto, ConfirmNoticeDto, CreateCaseDto, ResolveComplaintDto, JoinCaseDto, PartySignatureDto, RejectCaseDto } from './dto/case.dto';
 
 const actorOf = (req: any) => ({ notary: req.notary, citizen: req.citizen });
 
@@ -129,6 +129,30 @@ export class CaseController {
   @HttpCode(HttpStatus.OK)
   resolveComplaint(@Param('id') id: string, @Param('complaintId') cid: string, @Body() body: ResolveComplaintDto, @Req() req: any) {
     return this.cases.resolveComplaint(id, cid, body.outcome, body.note, req.notary);
+  }
+
+  /** Put right a technical error on an issued certificate (never the substance); shown with the certificate */
+  @Post(':id/corrections')
+  @UseGuards(NotaryGuard)
+  @HttpCode(HttpStatus.CREATED)
+  correct(@Param('id') id: string, @Body() body: CorrectionDto, @Req() req: any) {
+    return this.cases.addCorrection(id, body.text, req.notary);
+  }
+
+  /** Revoke an issued certificate on a court decision (the decision is recorded and shown) */
+  @Post(':id/court-revoke')
+  @UseGuards(NotaryGuard)
+  @HttpCode(HttpStatus.OK)
+  courtRevoke(@Param('id') id: string, @Body() body: CourtRevokeDto, @Req() req: any) {
+    return this.cases.courtRevoke(id, body.courtDecision, body.reason, req.notary);
+  }
+
+  /** A certified copy of the notarized document: for a party, or for the notary with a reason; only while valid */
+  @Post(':id/copies')
+  @UseGuards(ParticipantGuard)
+  @HttpCode(HttpStatus.CREATED)
+  copy(@Param('id') id: string, @Body() body: CopyDto, @Req() req: any) {
+    return this.cases.issueCopy(id, actorOf(req), body.reason);
   }
 
   /** The notary states that the person has capacity / acts freely. A "no" refuses the case (Điều 42(2) Luật CC). */

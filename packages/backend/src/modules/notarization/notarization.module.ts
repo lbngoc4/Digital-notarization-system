@@ -6,6 +6,9 @@ import { CaseService } from '../cases/case.service';
 import { AssetRegistryService } from '../cases/asset-registry.service';
 import { CaseController } from '../cases/case.controller';
 import { CaseProfilesService } from '../cases/case-profiles.service';
+import { CertificationEntity } from '../../entities/certification.entity';
+import { CertificationService } from '../certifications/certification.service';
+import { CertificationController } from '../certifications/certification.controller';
 import { NotarizationService } from './notarization.service';
 import { NotarizationController } from './notarization.controller';
 import { BlockchainModule } from '../blockchain/blockchain.module';
@@ -17,7 +20,7 @@ import { StorageModule } from '../storage/storage.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([NotarizationRequestEntity, ...CASE_ENTITIES]),
+    TypeOrmModule.forFeature([NotarizationRequestEntity, ...CASE_ENTITIES, CertificationEntity]),
     BlockchainModule,
     SessionModule,
     PKIModule,
@@ -25,8 +28,8 @@ import { StorageModule } from '../storage/storage.module';
     AuthModule,
     StorageModule,
   ],
-  providers: [NotarizationService, CaseService, CaseProfilesService, AssetRegistryService],
-  controllers: [NotarizationController, CaseController],
+  providers: [NotarizationService, CaseService, CaseProfilesService, AssetRegistryService, CertificationService],
+  controllers: [NotarizationController, CaseController, CertificationController],
   exports: [NotarizationService, CaseService]
 })
 export class NotarizationModule {}

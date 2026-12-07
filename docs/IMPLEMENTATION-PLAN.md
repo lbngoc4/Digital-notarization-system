@@ -344,3 +344,47 @@ Mỗi giai đoạn **kết thúc ở trạng thái chạy được và có test*
 - Thời hạn lưu trữ **[Chưa có]** trong nguồn đã dùng (`retentionYears: 0`).
 - **Đổi chữ ký** `registerProfile` (thêm `minNotice`) và dạng `caseInfo` (thêm `noticeEnd`): hợp đồng đã triển khai phải triển khai lại.
 - Giao diện mới chưa thử trên trình duyệt.
+
+---
+
+## 14. Kết quả GĐ 6 (chứng thực nhẹ và vòng đời)
+
+### 14.1 Chứng thực nhẹ (bản sao, chữ ký)
+
+Không đi qua khung "case": không bên nào chứng minh tuổi, không video, **không SBT**. Công chứng viên xác nhận, sổ đánh số theo năm và loại, rồi các chứng thực được neo theo lô.
+
+| Mục | Cách làm |
+|---|---|
+| Sổ theo năm (`register_entry`) | Bảng `certifications`, đánh số riêng từng loại và từng năm: bản sao `SAO-<năm>-<số>`, chữ ký `CTCK-<năm>-<số>` (khóa duy nhất, thử lại khi trùng). |
+| Chứng thực bản sao | Phải xác nhận đã đối chiếu **bản chính**. Lưu băm của bản sao, số trang. |
+| Chứng thực chữ ký | Người ký ký **trước mặt** công chứng viên (bắt buộc xác nhận). **Chặn chứng thực chữ ký cho giao dịch**: các loại giấy `CONTRACT`, `TRANSACTION`, `WILL`, `POWER_OF_ATTORNEY`, `PROPERTY_TRANSFER` bị từ chối (400, "phải công chứng"); cho phép `APPLICATION`, `DECLARATION`, `COMMITMENT`, `PERSONAL_PAPER`. Danh sách công khai ở `GET /certifications/rules`. |
+| Neo lô (S10) | Hợp đồng riêng `CertificationAnchor` (1 797 byte; hợp đồng chính đã hết chỗ): `anchorBatch(root, count)` chỉ cho vai neo, chặn gốc rỗng và gốc trùng. Backend gom các chứng thực chưa neo, dựng cây Merkle (băm cặp đã sắp xếp, cùng kiểu với `partiesRoot`), neo gốc, lưu **chứng minh Merkle** từng cái. |
+| Kiểm tra công khai | `GET /certifications/verify/:số` (và trang `/verify` nhận số `SAO-`/`CTCK-`): kiểm bản ghi còn khớp với băm lá, rồi kiểm chứng minh Merkle với **gốc đọc từ chuỗi**. Chưa neo thì báo "chưa neo". Không trả DID người ký. |
+| Giao diện | `/notary/certify`: hai biểu mẫu, chặn sớm loại giấy giao dịch, nút "neo N chứng thực đang chờ", sổ. |
+
+### 14.2 Vòng đời của chứng thư đã cấp
+
+Nguyên tắc: **không sửa bản gốc**; mọi thay đổi là một hồ sơ mới liên kết với bản gốc.
+
+| Mục | Cách làm |
+|---|---|
+| Sửa / hủy bởi tất cả người đã ký | `createCase` nhận `amendsCaseId` + `amendKind` (`AMEND` \| `CANCEL`). Chỉ chứng thư **còn hiệu lực**, cùng loại giao dịch, mọi người đã ký bản gốc phải có mặt trong danh sách bên (bên thiếu: 400). Hồ sơ mới đi hết quy trình (video, ký, ký công chứng viên). Di chúc là ngoại lệ có chủ đích: chỉ **người lập di chúc** (`amendRoles`), không cần người làm chứng. Hồ sơ sửa/hủy **không khóa tài sản lần hai** và không tra sổ lại. |
+| Hủy có hiệu lực | Khi hồ sơ `CANCEL` được cấp, bản gốc bị đánh dấu hủy, và **thu hồi on-chain** nếu relayer là admin (SBT chuyển REVOKED, giải phóng khóa). Trang xác minh của bản gốc báo không hợp lệ và hồ sơ hủy nào đã hủy nó. Hồ sơ `AMEND` thì bản gốc vẫn hợp lệ, **cả hai hiển thị liên kết với nhau**. |
+| Sửa lỗi kỹ thuật | `POST /cases/:id/corrections` (công chứng viên): ghi chú đính kèm, hiện trên trang xác minh; không đổi nội dung hay chữ ký. Bản ghi kín chỉ hiện số lượng, không hiện nội dung. |
+| Thu hồi theo quyết định tòa | `POST /cases/:id/court-revoke` với số/ngày quyết định và lý do; quyết định được lưu và hiện công khai. |
+| Bản sao có điều kiện | `POST /cases/:id/copies`: chỉ khi chứng thư còn hiệu lực (không bị hủy, chưa hết hạn, chuỗi còn coi là hợp lệ); **bên ký** được lấy, **công chứng viên** phải nêu lý do; mỗi bản có số `<số chứng thư>/BS-<n>`. **Di chúc (bản ghi kín): công chứng viên không được cấp bản sao** cho người ngoài. |
+| Giao diện | Trang người dân sau khi cấp: nút "Amend…", "Cancel…" (mở form với đúng các bên của bản gốc), "Get a certified copy". Trang xác minh hiện trạng thái hủy/tòa, các sửa đổi, sửa lỗi, số bản sao. |
+
+**Kiểm thử:** hardhat 60 (thêm 2 cho `CertificationAnchor`); backend jest 240 (thêm 27: cây Merkle, sổ và số, chặn loại giấy, neo lô và chứng minh, vòng đời); E2E thêm `e2e-lifecycle.ts` (chứng thực nhẹ: số, chặn hợp đồng/di chúc, neo lô, kiểm tra theo gốc **đọc từ chuỗi**; vòng đời: hủy thiếu một bên bị chặn, sửa lỗi, bản sao, sửa đổi, hủy làm bản gốc hết hiệu lực **kể cả SBT on-chain REVOKED**, tòa). Script này chạy trước `e2e-inheritance.ts` vì script sau đẩy đồng hồ chain tới 15 ngày. `next build` qua.
+
+**Lệch kế hoạch / hạn chế:**
+- **Loại giấy do công chứng viên khai.** Hệ thống chặn "hợp đồng" nhưng không đọc được nội dung để biết một "đơn" có thật là đơn hay không.
+- **Chữ ký trong chứng thực nhẹ do công chứng viên xác nhận**, không có chữ ký ví hay bằng chứng nhận dạng của người ký (chỉ DID do công chứng viên nhập, không bị công khai).
+- **Chứng thực nhẹ chưa có tệp**: chỉ lưu băm. Bản sao được cấp theo nghĩa "đã chứng thực băm này", chưa có bản sao có dấu.
+- **Neo lô là thao tác tay** (nút bấm hoặc API), chưa có lịch tự động; lô chưa neo vẫn hợp lệ nhưng chưa có mốc thời gian trên chuỗi.
+- **Sửa/hủy dùng lại cả quy trình** (video, chờ niêm yết 15 ngày nếu là phân chia di sản…); chưa có luồng rút gọn.
+- **Hủy bởi một bên bị chặn cho mọi loại**, kể cả ủy quyền, dù ngoài đời bên ủy quyền có thể đơn phương hủy ủy quyền. Muốn khác đi chỉ cần đặt `amendRoles` cho profile đó, nhưng chưa xác minh với văn bản luật.
+- **Thu hồi theo tòa do công chứng viên gọi** (không có vai tòa/admin riêng trong hệ thống đăng nhập); chỉ ghi số quyết định, không kiểm chứng.
+- **Thu hồi on-chain cần relayer là admin**; nếu không, chỉ đánh dấu trong backend và trang xác minh vẫn báo không hợp lệ, nhưng chuỗi vẫn coi còn hiệu lực.
+- **Triển khai lại:** có thêm hợp đồng `CertificationAnchor`; backend chạy được không có nó (chỉ chức năng neo báo 503).
+- Giao diện mới chưa thử trên trình duyệt.

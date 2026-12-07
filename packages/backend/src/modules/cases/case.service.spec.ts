@@ -47,6 +47,7 @@ function setup() {
   const evidenceRepo = new FakeRepo<any>();
   const checksRepo = new FakeRepo<any>();
   const complaintsRepo = new FakeRepo<any>();
+  const notesRepo = new FakeRepo<any>();
   const registry: any = { lookup: jest.fn((key: string) => ({ found: true, record: { key, description: 'd', status: 'CLEAR', ownerDids: [] }, source: 'SIMULATED_REGISTRY', checkedAt: 'now' })) };
   const chain: any = {
     isConnected: true,
@@ -84,8 +85,8 @@ function setup() {
     get: jest.fn(async (_c: string, ctx: string) => stored.get(ctx)),
   };
   const profiles: any = { list: () => [], ensureRegistered: jest.fn(async () => undefined) };
-  const svc = new CaseService(cases as any, parties as any, signatures as any, events as any, chain, sessions, pki, identity, zkp, citizenAuth, auth, storage, profiles, evidenceRepo as any, registry, checksRepo as any, complaintsRepo as any);
-  return { svc, cases, parties, signatures, events, evidenceRepo, checksRepo, complaintsRepo, registry, chain, sessions, pki, identity, zkp, citizenAuth, profiles, storage };
+  const svc = new CaseService(cases as any, parties as any, signatures as any, events as any, chain, sessions, pki, identity, zkp, citizenAuth, auth, storage, profiles, evidenceRepo as any, registry, checksRepo as any, complaintsRepo as any, notesRepo as any);
+  return { svc, cases, parties, signatures, events, evidenceRepo, checksRepo, complaintsRepo, notesRepo, registry, chain, sessions, pki, identity, zkp, citizenAuth, profiles, storage };
 }
 
 let n = 0;
@@ -1078,5 +1079,147 @@ describe('inheritance: public notice, commune, complaints, heirs', () => {
     await expect(ctx.svc.complain(opened.id, 'a complaint about nothing')).rejects.toThrow(/no public notice/);
     await expect(ctx.svc.confirmNotice(opened.id, 'commune-demo', 'board')).rejects.toThrow(/no public notice/);
     await expect(ctx.svc.publicNotice(opened.id)).rejects.toThrow(/no public notice/);
+  });
+});
+
+describe('the life of an issued certificate: amend, cancel, correct, copy, court', () => {
+  const docOf = (tag: string) => Buffer.from(`power of attorney ${tag}`);
+  const hashOf = (b: Buffer) => '0x' + createHash('sha256').update(b).digest('hex');
+
+  /** A POA taken all the way to the mint. `over` is merged into the case (amendsCaseId, amendKind, parties...). */
+  async function mint(ctx: ReturnType<typeof setup>, tag: string, over: any = {}) {
+    const doc = docOf(tag);
+    const opened: any = await ctx.svc.createCase(createDto({ docHash: hashOf(doc), docName: `${tag}.pdf`, ...over }) as any);
+    const room = (a: string) => ctx.parties.rows.find((p) => p.caseId === opened.id && p.address === a).videoRoomId;
+    const a = asParty(opened, alice, room);
+    const b = asParty(opened, bob, room);
+    await ctx.svc.joinCase(opened.id, { ...evidence({ citizenDid: 'did:key:zBob', vc: { credentialSubject: { id: 'did:key:zBob' } } }), citizenAddress: bob.address } as any);
+    await ctx.svc.recordVideoSession(opened.id, notary);
+    await ctx.svc.storeDocument(opened.id, { buffer: doc }, a);
+    await ctx.svc.submitPartySignature(opened.id, await sign(alice as any, ctx, opened.id, a), a);
+    await ctx.svc.submitPartySignature(opened.id, await sign(bob as any, ctx, opened.id, b), b);
+    await ctx.svc.submitSignature(opened.id, notary);
+    const minted: any = await ctx.svc.mintNotarization(opened.id, notary);
+    return { id: opened.id as string, minted, a, b };
+  }
+  const withAdmin = (ctx: ReturnType<typeof setup>) => {
+    // the fake repository has no sequence: hand out distinct numbers
+    let last = 0;
+    ctx.cases.manager.query = jest.fn(async () => [{ n: last ? `CC-${new Date().getFullYear()}-${String(last).padStart(6, '0')}` : null }].map((r) => (last++, r)));
+    ctx.chain.relayerIsAdmin = jest.fn(async () => true);
+    ctx.chain.revokeRequest = jest.fn(async () => 'tx');
+    ctx.chain.isValid = jest.fn(async () => true);
+  };
+  const verifyOf = async (ctx: ReturnType<typeof setup>, id: string) => {
+    const row = ctx.cases.rows.find((c) => c.id === id);
+    ctx.chain.getSBTRecord = jest.fn(async () => ({ docHash: row.docHash, notarySignature: '0x' + 'ab'.repeat(64), documentType: 'POWER_OF_ATTORNEY', status: 'ACTIVE' }));
+    return ctx.svc.verify(row.certificateNumber) as Promise<any>;
+  };
+
+  it('an amendment is a new case that needs everyone who signed; the original is untouched', async () => {
+    const ctx = setup();
+    withAdmin(ctx);
+    const orig = await mint(ctx, 'original');
+    await expect(ctx.svc.createCase(createDto({ docHash: hashOf(docOf('a1')), amendsCaseId: orig.id }) as any)).rejects.toThrow(/Give both/);
+    await expect(ctx.svc.createCase(createDto({ docHash: hashOf(docOf('a2')), amendsCaseId: orig.id, amendKind: 'AMEND', parties: [{ role: 'PRINCIPAL', address: alice.address }, { role: 'AGENT', address: eve.address }] }) as any)).rejects.toThrow(/Everyone who signed the original must agree: 1/);
+    await expect(ctx.svc.createCase(createDto({ docHash: hashOf(docOf('a3')), amendsCaseId: '0'.repeat(8) + '-0000-0000-0000-' + '0'.repeat(12), amendKind: 'AMEND' }) as any)).rejects.toThrow(/not found/);
+    const amend: any = await ctx.svc.createCase(createDto({ docHash: hashOf(docOf('a4')), amendsCaseId: orig.id, amendKind: 'AMEND' }) as any);
+    expect(amend.amendsCaseId).toBe(orig.id);
+    expect(amend.assetRef).toBeFalsy(); // no second lock, no second registry check
+    expect(ctx.cases.rows.find((c) => c.id === orig.id).cancelledAt).toBeFalsy();
+  });
+
+  it('only a certificate in force, under the same kind of transaction, can be amended', async () => {
+    const ctx = setup();
+    const open: any = await ctx.svc.createCase(createDto() as any);
+    await expect(ctx.svc.createCase(createDto({ docHash: hashOf(docOf('x')), amendsCaseId: open.id, amendKind: 'AMEND' }) as any)).rejects.toThrow(/in force/);
+    const other = setup();
+    const orig = await mint(other, 'orig');
+    await expect(other.svc.createCase(createDto({ profileId: 'REAL_ESTATE_SALE', assetRef: 'BD100001', docHash: hashOf(docOf('y')), amendsCaseId: orig.id, amendKind: 'AMEND', parties: [{ role: 'SELLER', address: alice.address }, { role: 'BUYER', address: bob.address }] }) as any)).rejects.toThrow(/same kind of transaction/);
+  });
+
+  it('a will is amended or cancelled by the testator alone (a witness is not needed)', async () => {
+    const ctx = setup();
+    const will: any = await ctx.svc.createCase(createDto({ profileId: 'WILL', docHash: hashOf(docOf('will')), parties: [{ role: 'TESTATOR', address: alice.address }, { role: 'WITNESS', address: bob.address }] }) as any);
+    const row = ctx.cases.rows.find((c) => c.id === will.id);
+    row.state = S.NOTARIZED_MINTED;
+    const out: any = await ctx.svc.createCase(createDto({ profileId: 'WILL', docHash: hashOf(docOf('will2')), amendsCaseId: will.id, amendKind: 'CANCEL', parties: [{ role: 'TESTATOR', address: alice.address }] }) as any);
+    expect(out.amendKind).toBe('CANCEL');
+  });
+
+  it('a cancelling case, once issued, ends the original: flagged, revoked on-chain, shown on both certificates', async () => {
+    const ctx = setup();
+    withAdmin(ctx);
+    const orig = await mint(ctx, 'original');
+    const cancel = await mint(ctx, 'cancel', { amendsCaseId: orig.id, amendKind: 'CANCEL' });
+    const o = ctx.cases.rows.find((c) => c.id === orig.id);
+    expect(o.cancelledByCaseId).toBe(cancel.id);
+    expect(ctx.chain.revokeRequest).toHaveBeenCalledWith('7', expect.stringContaining('Cancelled by certificate'));
+    const v = await verifyOf(ctx, orig.id);
+    expect(v.valid).toBe(false);
+    expect(v.case.cancelled.by).toBe(cancel.minted.certificateNumber);
+    const vc = await verifyOf(ctx, cancel.id);
+    expect(vc.case.amends).toMatchObject({ certificateNumber: o.certificateNumber, kind: 'CANCEL' });
+    // an ended certificate takes no amendment, correction or copy
+    await expect(ctx.svc.createCase(createDto({ docHash: hashOf(docOf('late')), amendsCaseId: orig.id, amendKind: 'AMEND' }) as any)).rejects.toThrow(/in force/);
+    await expect(ctx.svc.addCorrection(orig.id, 'a typo in the name here', notary)).rejects.toThrow(/in force/);
+    await expect(ctx.svc.issueCopy(orig.id, { notary }, 'the bank asked for a copy')).rejects.toThrow(/in force/);
+  });
+
+  it('an issued amendment is listed with the original; the original stays valid', async () => {
+    const ctx = setup();
+    withAdmin(ctx);
+    const orig = await mint(ctx, 'original');
+    const amend = await mint(ctx, 'amend', { amendsCaseId: orig.id, amendKind: 'AMEND' });
+    const v = await verifyOf(ctx, orig.id);
+    expect(v.valid).toBe(true);
+    expect(v.case.amendments).toEqual([{ kind: 'AMEND', certificateNumber: amend.minted.certificateNumber }]);
+    expect(ctx.chain.revokeRequest).not.toHaveBeenCalled();
+  });
+
+  it('a technical correction is attached and shown, the certificate stays as it was', async () => {
+    const ctx = setup();
+    withAdmin(ctx);
+    const orig = await mint(ctx, 'original');
+    await ctx.svc.addCorrection(orig.id, 'The agent surname was misspelt on the cover page.', notary);
+    const v = await verifyOf(ctx, orig.id);
+    expect(v.valid).toBe(true);
+    expect(v.case.corrections.map((c: any) => c.text)).toEqual(['The agent surname was misspelt on the cover page.']);
+    expect(v.case.correctionCount).toBe(1);
+  });
+
+  it('copies: a party may have them, the notary needs a reason, each is numbered; not while the chain says invalid', async () => {
+    const ctx = setup();
+    withAdmin(ctx);
+    const orig = await mint(ctx, 'original');
+    const c1 = await ctx.svc.issueCopy(orig.id, orig.b);
+    const certNo = ctx.cases.rows.find((c) => c.id === orig.id).certificateNumber;
+    expect(c1.number).toBe(`${certNo}/BS-1`);
+    await expect(ctx.svc.issueCopy(orig.id, { notary })).rejects.toThrow(/Say why/);
+    const c2 = await ctx.svc.issueCopy(orig.id, { notary }, 'The land office asked for a copy.');
+    expect(c2.number).toBe(`${certNo}/BS-2`);
+    expect((await verifyOf(ctx, orig.id)).case.copiesIssued).toBe(2);
+    ctx.chain.isValid = jest.fn(async () => false);
+    await expect(ctx.svc.issueCopy(orig.id, orig.a)).rejects.toThrow(/no longer holds/);
+  });
+
+  it('a court decision revokes a certificate; the decision is recorded and shown', async () => {
+    const ctx = setup();
+    withAdmin(ctx);
+    const orig = await mint(ctx, 'original');
+    await ctx.svc.courtRevoke(orig.id, 'Decision 12/2026/QD-TA of the district court', 'The power of attorney was obtained by deceit.', notary);
+    expect(ctx.chain.revokeRequest).toHaveBeenCalledWith('7', expect.stringContaining('Court decision'));
+    const v = await verifyOf(ctx, orig.id);
+    expect(v.valid).toBe(false);
+    expect(v.case.cancelled.court).toMatch(/12\/2026/);
+    await expect(ctx.svc.courtRevoke(orig.id, 'Decision again', 'a second time over', notary)).rejects.toThrow(/in force/);
+  });
+
+  it('a copy of a confidential certificate (a will) is not issued to the notary', async () => {
+    const ctx = setup();
+    const will: any = await ctx.svc.createCase(createDto({ profileId: 'WILL', docHash: hashOf(docOf('will')), parties: [{ role: 'TESTATOR', address: alice.address }] }) as any);
+    ctx.cases.rows.find((c) => c.id === will.id).state = S.NOTARIZED_MINTED;
+    ctx.cases.rows.find((c) => c.id === will.id).certificateNumber = 'CC-2026-000009';
+    await expect(ctx.svc.issueCopy(will.id, { notary }, 'someone asked for a copy of it')).rejects.toThrow(/confidential/);
   });
 });

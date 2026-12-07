@@ -121,8 +121,9 @@ async function main() {
     }, log('backend'));
     await waitFor('backend', async () => (await fetch(`${urls.api}/api/notarization/verify/hash/0x${'0'.repeat(64)}`)).status < 500, backend, 120);
 
+    // The inheritance script moves the chain clock forward (a 15-day notice), so it must stay last.
     // The original single-citizen flow first, then the multi-party case; stop at the first script that fails
-    for (const script of ['test/e2e-flow.ts', 'test/e2e-cases.ts', 'test/e2e-sale.ts', 'test/e2e-will.ts', 'test/e2e-inheritance.ts']) {
+    for (const script of ['test/e2e-flow.ts', 'test/e2e-cases.ts', 'test/e2e-sale.ts', 'test/e2e-will.ts', 'test/e2e-lifecycle.ts', 'test/e2e-inheritance.ts']) {
       console.log(`\n=== ${script} ===`);
       const run = spawnSync('npx', ['ts-node', '--transpile-only', script], {
         cwd: pkg('backend'),

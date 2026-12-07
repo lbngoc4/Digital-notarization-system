@@ -194,7 +194,8 @@ async function main() {
   check('once decided the hold is lifted, but the period must still run (409)', stillWaiting.status === 409 && /notice period runs until/.test(m(stillWaiting)), m(stillWaiting));
 
   // ---- 5. the fifteen days pass (the chain clock moves; the contract and the backend both read it) --------------------------
-  await provider.send('evm_increaseTime', [15 * 86400 + 60]);
+  // The chain clock drifts from the wall clock as blocks are mined: set the next block just after the end of the notice
+  await provider.send('evm_setNextBlockTimestamp', [Math.floor(new Date(c.noticeEndsAt).getTime() / 1000) + 10]);
   await provider.send('evm_mine', []);
   const a1 = await submit(alice, aliceAuth);
   check('after the period the first heir signs (201)', a1.status === 201, m(a1));

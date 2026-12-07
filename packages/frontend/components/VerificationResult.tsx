@@ -17,7 +17,7 @@ export interface VerificationData {
   /** Sealed video session evidence */
   video?: { seconds: number };
   /** Multi-party case: the rules it ran under, its end of validity, and each role with whether it signed (no names) */
-  caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[]; officeSealValid?: boolean; timeStamp?: string | null; assetChecked?: boolean; pageCount?: number; pagesAcknowledged?: number; sealed?: boolean; partyCount?: number; urgent?: boolean; channel?: string };
+  caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[]; officeSealValid?: boolean; timeStamp?: string | null; assetChecked?: boolean; pageCount?: number; pagesAcknowledged?: number; sealed?: boolean; partyCount?: number; urgent?: boolean; channel?: string; cancelled?: { at: string; by: string | null; court: string | null } | null; amendments?: { kind: string; certificateNumber: string }[]; amends?: { certificateNumber: string; kind: string } | null; corrections?: { text: string; at: string }[]; correctionCount?: number; copiesIssued?: number };
 }
 
 type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
@@ -84,6 +84,11 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
           ...(d.caseInfo.urgent ? ([['Procedure', 'Urgent: valid for a limited time only']] as [string, string][]) : []),
           ...(d.caseInfo.assetChecked ? ([['Asset', 'Checked against the (simulated) land registry; locked while the case was open']] as [string, string][]) : []),
           ...(d.caseInfo.pageCount ? ([['Pages', `${d.caseInfo.pageCount} pages; acknowledged by ${d.caseInfo.pagesAcknowledged} of ${d.caseInfo.parties.length} parties`]] as [string, string][]) : []),
+          ...(d.caseInfo.cancelled ? ([['Status', d.caseInfo.cancelled.court ? `Revoked on a court decision: ${d.caseInfo.cancelled.court}` : `Cancelled by certificate ${d.caseInfo.cancelled.by ?? ''}`]] as [string, string][]) : []),
+          ...(d.caseInfo.amends ? ([['Amends', `${d.caseInfo.amends.kind === 'CANCEL' ? 'Cancels' : 'Amends'} certificate ${d.caseInfo.amends.certificateNumber}`]] as [string, string][]) : []),
+          ...(d.caseInfo.amendments?.length ? ([['Amendments', d.caseInfo.amendments.map((a) => `${a.kind.toLowerCase()}: ${a.certificateNumber}`).join(' · ')]] as [string, string][]) : []),
+          ...(d.caseInfo.corrections?.length ? d.caseInfo.corrections.map((c, i) => [`Correction ${i + 1}`, c.text] as [string, string]) : d.caseInfo.correctionCount ? ([['Corrections', `${d.caseInfo.correctionCount} technical correction(s) attached`]] as [string, string][]) : []),
+          ...(d.caseInfo.copiesIssued ? ([['Copies issued', String(d.caseInfo.copiesIssued)]] as [string, string][]) : []),
           ['Office seal', d.caseInfo.officeSealValid ? 'Notary office seal verified' : 'Not verified'],
           ['Time-stamp', d.caseInfo.timeStamp ? `${new Date(d.caseInfo.timeStamp).toLocaleString('en-US')} (simulated time-stamp authority)` : 'None'],
           ['Valid until', d.caseInfo.expiresAt ? new Date(d.caseInfo.expiresAt).toLocaleDateString('en-US') : 'No end date'],

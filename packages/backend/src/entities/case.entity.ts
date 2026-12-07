@@ -105,6 +105,24 @@ export class CaseEntity {
   @Column({ nullable: true })
   noticeLocation: string;
 
+  /** This case amends or cancels another one (the original is never edited) */
+  @Column({ nullable: true })
+  amendsCaseId: string;
+
+  /** AMEND | CANCEL */
+  @Column({ nullable: true })
+  amendKind: string;
+
+  /** Set on the ORIGINAL once a cancelling case was issued, or a court decision revoked it */
+  @Column({ nullable: true })
+  cancelledByCaseId: string;
+
+  @Column({ type: 'datetime', nullable: true })
+  cancelledAt: Date | null;
+
+  @Column({ nullable: true })
+  courtRef: string;
+
   /** A witness is required (e.g. the testator cannot read or sign) */
   @Column({ type: 'boolean', default: false })
   needsWitness: boolean;
@@ -307,6 +325,34 @@ export class CaseEventEntity {
   at: Date;
 }
 
+/** Notes attached to an issued certificate: technical corrections and certified copies handed out */
+@Entity('case_notes')
+export class CaseNoteEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Index('IDX_case_notes_caseId')
+  @Column()
+  caseId: string;
+
+  /** CORRECTION | COPY */
+  @Column()
+  kind: string;
+
+  /** Order within the case and kind (copy 1, 2, 3...) */
+  @Column({ type: 'integer' })
+  seq: number;
+
+  @Column({ type: 'text' })
+  text: string;
+
+  @Column({ nullable: true })
+  by: string;
+
+  @CreateDateColumn()
+  createdAt: Date;
+}
+
 /** A complaint against a public notice (anyone may file one). An open one holds the case. */
 @Entity('case_complaints')
 export class CaseComplaintEntity {
@@ -341,4 +387,4 @@ export class CaseComplaintEntity {
   createdAt: Date;
 }
 
-export const CASE_ENTITIES = [CaseEntity, CasePartyEntity, CaseSignatureEntity, CaseEventEntity, CaseEvidenceEntity, CaseCheckEntity, CaseComplaintEntity];
+export const CASE_ENTITIES = [CaseEntity, CasePartyEntity, CaseSignatureEntity, CaseEventEntity, CaseEvidenceEntity, CaseCheckEntity, CaseComplaintEntity, CaseNoteEntity];

@@ -182,6 +182,7 @@ export default function NotaryDashboard() {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
         <div>
           <h1 className="text-3xl font-bold">Notarization requests</h1>
+          <Link href="/notary/certify" className="underline text-sm">Certified copies and signatures</Link>
           <p className="text-text-secondary">Track and pick up online notarization requests.</p>
         </div>
 

@@ -10,6 +10,7 @@ import { ZKProofResult, computeDocumentHash } from '@/lib/zkp';
 import {
   CaseProfileInfo,
   createCase,
+  getCase,
   listCaseProfiles,
   requestWalletChallenge,
   storeCaseAccess,
@@ -52,15 +53,38 @@ export default function NewCase() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const created = useRef<any>(null);
+  // Amending or cancelling an issued certificate: a new case with the same parties, linked to it
+  const [amend, setAmend] = useState<{ id: string; kind: 'AMEND' | 'CANCEL' } | null>(null);
 
   useEffect(() => {
     if (loaded && !credential) router.push('/citizen/login');
   }, [loaded, credential, router]);
   useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const amendsId = q.get('amends');
+    const kind = q.get('kind') === 'CANCEL' ? 'CANCEL' : 'AMEND';
     listCaseProfiles()
-      .then((p) => {
+      .then(async (p) => {
         setProfiles(p);
         if (p[0]) setProfileId(p[0].id);
+        if (amendsId) {
+          try {
+            const orig = await getCase(amendsId);
+            const pr = p.find((x) => x.id === orig.profileId);
+            if (!pr) return;
+            setProfileId(pr.id);
+            setAmend({ id: amendsId, kind });
+            // everyone who signed, in the order of the roles; the first seat (me, the opener) is not an invitation
+            const next: Record<string, string[]> = {};
+            pr.roles.forEach((r, i) => {
+              const seats = orig.parties.filter((x) => x.role === r.name).map((x) => x.address);
+              next[r.name] = i === 0 ? seats.slice(1) : seats;
+            });
+            setSeatsBy(next);
+          } catch {
+            setError('The certificate to amend could not be read: open it from your own case page.');
+          }
+        }
       })
       .catch(() => setError('Cannot load the transaction types. Please try again later.'));
   }, []);
@@ -73,7 +97,7 @@ export default function NewCase() {
   const invited = profile ? profile.roles.flatMap((r, i) => seatsOf(r, i).map((addr, k) => ({ role: r, addr, index: i, k }))) : [];
   const lower = invited.map((s) => s.addr.toLowerCase());
   const addressesOk = invited.every((s) => isAddress(s.addr)) && !lower.includes((address || '').toLowerCase()) && new Set(lower).size === lower.length;
-  const assetOk = !profile?.assetRef || assetRef.trim().length >= 4;
+  const assetOk = !profile?.assetRef || !!amend || assetRef.trim().length >= 4;
   const setSeat = (roleName: string, i: number, k: number, value: string) => {
     const r = profile!.roles[i];
     const next = [...seatsOf(r, i)];
@@ -118,7 +142,9 @@ export default function NewCase() {
           channel,
           urgent: urgent || undefined,
           needsWitness: needsWitness || undefined,
-          assetRef: profile.assetRef ? assetRef.trim() : undefined,
+          assetRef: profile.assetRef && !amend ? assetRef.trim() : undefined,
+          amendsCaseId: amend?.id,
+          amendKind: amend?.kind,
           parties: [{ role: profile.roles[0].name, address }, ...invited.map((s) => ({ role: s.role.name, address: s.addr }))],
           citizenDid,
           zkpProof: { proof: proof.proof, publicSignals: proof.publicSignals },
@@ -174,7 +200,7 @@ export default function NewCase() {
           <>
             <label className="block">
               <span className="text-sm text-text-secondary">Type of transaction</span>
-              <select value={profileId} onChange={(e) => { const next = profiles.find((p) => p.id === e.target.value); setProfileId(e.target.value); setSeatsBy({}); setAssetRef(''); setUrgent(false); setNeedsWitness(false); setChannel(next && !next.channels.includes('E_DIRECT') ? next.channels[0] : 'E_DIRECT'); }} className="input w-full mt-1">
+              <select value={profileId} disabled={!!amend} onChange={(e) => { const next = profiles.find((p) => p.id === e.target.value); setProfileId(e.target.value); setSeatsBy({}); setAssetRef(''); setUrgent(false); setNeedsWitness(false); setChannel(next && !next.channels.includes('E_DIRECT') ? next.channels[0] : 'E_DIRECT'); }} className="input w-full mt-1">
                 {profiles.map((p) => <option key={p.id} value={p.id}>{p.id} · {p.name.replace(/_/g, ' ').toLowerCase()}</option>)}
               </select>
             </label>
@@ -186,7 +212,8 @@ export default function NewCase() {
               </div>
             )}
 
-            {profile?.assetRef && (
+            {amend && <p className="text-sm bg-primary-bg border border-border-default rounded-lg p-3">You are asking to <strong>{amend.kind === 'CANCEL' ? 'cancel' : 'amend'}</strong> an issued certificate. Upload the {amend.kind === 'CANCEL' ? 'document that cancels it' : 'amending document'}; everyone who signed the original must join and sign.</p>}
+            {profile?.assetRef && !amend && (
               <label className="block">
                 <span className="text-sm text-text-secondary">{profile.assetRef.label}</span>
                 <input value={assetRef} onChange={(e) => setAssetRef(e.target.value)} maxLength={40} placeholder="e.g. BD100001" className="input w-full mt-1 font-mono text-sm" />

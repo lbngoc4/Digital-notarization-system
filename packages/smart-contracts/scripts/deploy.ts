@@ -70,6 +70,12 @@ async function main() {
   await (await workflow.setTrustedIssuerKey(issuerKey.x, issuerKey.y)).wait();
   console.log('Trusted issuer ZK key set:', issuerKey.x.slice(0, 12) + '…');
 
+  // 6b. Batch anchoring of light certifications (the deployer is the backend relayer and may anchor)
+  const Anchor = await ethers.getContractFactory('CertificationAnchor');
+  const anchor = await Anchor.deploy(deployer.address);
+  await anchor.waitForDeployment();
+  console.log('CertificationAnchor:', await anchor.getAddress());
+
   // 7. Save deployment addresses
   const deployment = {
     network: 'localhost',
@@ -79,6 +85,7 @@ async function main() {
       ZKPVerifier: await verifier.getAddress(),
       NotarizationSBT: await sbt.getAddress(),
       NotarizationWorkflow: await workflow.getAddress(),
+      CertificationAnchor: await anchor.getAddress(),
     },
     accounts: {
       deployer: deployer.address,

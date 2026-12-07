@@ -68,6 +68,8 @@ export interface CaseProfile {
    * counting from the opening), a confirmation that it was posted, and no open complaint.
    */
   noticePeriodDays?: number;
+  /** Roles that must all agree to amend or cancel (default: everyone who signed). A will is the testator's alone. */
+  amendRoles?: string[];
   /** Years the record must be kept (informative: storage policy is not enforced yet) */
   retentionYears: number;
 }
@@ -128,6 +130,7 @@ export const CASE_PROFILES: CaseProfile[] = [
     sealedRecord: true,
     requiredAttestations: ['CAPACITY', 'FREE_WILL'],
     witnessRole: 'WITNESS',
+    amendRoles: ['TESTATOR'],
     urgentValidityDays: 90,
     retentionYears: 0, // [Chưa có] the sources consulted give no retention period for a will
   },

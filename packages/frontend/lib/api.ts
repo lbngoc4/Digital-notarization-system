@@ -229,6 +229,9 @@ export interface CaseView {
   /** The office seal and the time-stamp have been made */
   sealed?: boolean;
   assetRef?: string | null;
+  amendsCaseId?: string | null;
+  amendKind?: string | null;
+  cancelledAt?: string | null;
   channel?: string;
   urgent?: boolean;
   needsWitness?: boolean;
@@ -293,6 +296,8 @@ export async function createCase(data: {
   docName: string;
   expiresAt?: string;
   assetRef?: string;
+  amendsCaseId?: string;
+  amendKind?: 'AMEND' | 'CANCEL';
   channel?: string;
   urgent?: boolean;
   needsWitness?: boolean;
@@ -373,6 +378,19 @@ export const confirmNoticeAsCommune = async (caseId: string, key: string, locati
   (await backendApi.post(`/api/cases/${caseId}/notice/confirm`, { location }, { headers: { 'x-commune-key': key } })).data as PublicNotice;
 export const resolveComplaint = async (caseId: string, complaintId: string, outcome: 'DISMISSED' | 'UPHELD', note: string) =>
   (await backendApi.post(`/api/cases/${caseId}/notice/complaints/${complaintId}/resolve`, { outcome, note })).data as CaseView;
+export const issueCaseCopy = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/copies`, {}, caseAuth(caseId))).data as { number: string; issuedAt: string };
+
+export interface Certification {
+  id?: string; number: string; kind: 'COPY' | 'SIGNATURE'; docHash: string; docName?: string; documentKind?: string | null; pageCount?: number | null;
+  notaryDid: string; issuedAt?: string; createdAt?: string; anchored: boolean; batchId?: number | null; intact?: boolean;
+  anchor?: { batchId: number; root?: string; count?: number; anchoredAt?: number; proofValid: boolean; error?: string } | null;
+}
+export const certificationRules = async () => (await backendApi.get('/api/certifications/rules')).data as { signatureAllowed: string[]; signatureBlocked: string[] };
+export const listCertifications = async () => (await backendApi.get('/api/certifications')).data as Certification[];
+export const certifyCopy = async (b: { docHash: string; docName: string; pageCount: number; originalSighted: boolean }) => (await backendApi.post('/api/certifications/copy', b)).data as Certification;
+export const certifySignature = async (b: { docHash: string; docName: string; documentKind: string; signerDid: string; signedInPresence: boolean }) => (await backendApi.post('/api/certifications/signature', b)).data as Certification;
+export const anchorCertifications = async () => (await backendApi.post('/api/certifications/anchor', {})).data as { batchId: number; count: number; root: string };
+export const verifyCertification = async (number: string) => (await backendApi.get(`/api/certifications/verify/${encodeURIComponent(number)}`)).data as Certification;
 export const sealCaseVideo = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/video-session`, {})).data;
 export const signCaseAsNotary = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/sign`, {})).data;
 export const mintCase = async (caseId: string) => (await backendApi.post(`/api/cases/${caseId}/mint`, {})).data;

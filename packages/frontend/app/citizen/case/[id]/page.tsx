@@ -14,6 +14,7 @@ import {
   getCaseAccess,
   getCaseByRoom,
   getCaseSigning,
+  issueCaseCopy,
   submitCaseSignature,
   uploadSigningPhoto,
 } from '@/lib/api';
@@ -46,6 +47,7 @@ export default function CasePage() {
   const [view, setView] = useState<CaseView | null>(null);
   const [signing, setSigning] = useState<Awaited<ReturnType<typeof getCaseSigning>> | null>(null);
   const [error, setError] = useState('');
+  const [copyNo, setCopyNo] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -275,6 +277,17 @@ export default function CasePage() {
               <QrCode value={`${window.location.origin}/verify?q=${encodeURIComponent(view!.certificateNumber!)}`} size={120} />
               <button onClick={() => router.push(`/verify?q=${encodeURIComponent(view!.certificateNumber!)}`)} className="btn-primary">Verify the certificate</button>
             </div>
+            {!view?.cancelledAt && (
+              <div className="mt-5 pt-4 border-t border-border-default space-y-2">
+                <p className="text-sm text-text-secondary">To amend or cancel, everyone who signed must agree: it is a new notarization linked to this one. {view?.profile?.signing === 'SEQUENTIAL' ? '' : ''}</p>
+                <div className="flex flex-wrap gap-3">
+                  <a className="btn-secondary text-sm" href={`/citizen/case/new?amends=${view!.id}&kind=AMEND`}>Amend…</a>
+                  <a className="btn-secondary text-sm" href={`/citizen/case/new?amends=${view!.id}&kind=CANCEL`}>Cancel…</a>
+                  <button className="btn-secondary text-sm" onClick={async () => { try { const c = await issueCaseCopy(view!.id); setCopyNo(c.number); } catch (e) { setError(apiMessage(e, 'No copy could be issued.')); } }}>Get a certified copy</button>
+                </div>
+                {copyNo && <p className="text-sm text-status-success">Copy issued: <span className="font-mono">{copyNo}</span></p>}
+              </div>
+            )}
           </div>
         )}
       </div>

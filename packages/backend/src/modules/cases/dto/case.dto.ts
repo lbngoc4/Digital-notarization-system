@@ -91,6 +91,16 @@ export class CreateCaseDto extends PartyEvidenceDto {
   @IsBoolean()
   needsWitness?: boolean;
 
+  /** This case amends or cancels an issued certificate: its id and what it does */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9a-f-]{36}$/, { message: 'amendsCaseId must be a case id' })
+  amendsCaseId?: string;
+
+  @IsOptional()
+  @IsIn(['AMEND', 'CANCEL'])
+  amendKind?: 'AMEND' | 'CANCEL';
+
   /** Optional end of validity (ISO-8601), within the profile's cap */
   @IsOptional()
   @IsISO8601()
@@ -151,6 +161,35 @@ export class ConfirmNoticeDto {
   @MinLength(3)
   @MaxLength(200)
   location: string;
+}
+
+export class CorrectionDto {
+  /** What was wrong and how it is put right (a technical error: a typo, a wrong number; never a change of substance) */
+  @IsString()
+  @MinLength(10)
+  @MaxLength(1000)
+  text: string;
+}
+
+export class CopyDto {
+  /** Needed when the notary (not a party) asks for the copy */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
+export class CourtRevokeDto {
+  /** The court decision that orders the revocation (number, court, date) */
+  @IsString()
+  @MinLength(5)
+  @MaxLength(300)
+  courtDecision: string;
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(1000)
+  reason: string;
 }
 
 export class AttestDto {

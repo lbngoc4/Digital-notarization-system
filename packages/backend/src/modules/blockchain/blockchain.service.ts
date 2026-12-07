@@ -73,6 +73,12 @@ export function chainErrorMessage(err: any): string {
   return err?.reason || err?.shortMessage || err?.message || 'unknown error';
 }
 
+const ANCHOR_ABI = [
+  'function anchorBatch(bytes32 root, uint32 count) external returns (uint256)',
+  'function getBatch(uint256 batchId) external view returns (tuple(bytes32 root, uint32 count, uint64 anchoredAt))',
+  'event BatchAnchored(uint256 indexed batchId, bytes32 root, uint32 count)',
+];
+
 @Injectable()
 export class BlockchainService implements OnModuleInit {
   private readonly logger = new Logger(BlockchainService.name);
@@ -80,6 +86,7 @@ export class BlockchainService implements OnModuleInit {
   private signer: ethers.NonceManager;
   private workflowContract: ethers.Contract | null = null;
   private sbtContract: ethers.Contract | null = null;
+  private anchorContract: ethers.Contract | null = null;
   private deploymentInfo: any = null;
   
   constructor(private configService: ConfigService) {}
@@ -104,6 +111,8 @@ export class BlockchainService implements OnModuleInit {
         
         this.workflowContract = new ethers.Contract(NotarizationWorkflow, WORKFLOW_ABI, this.signer);
         this.sbtContract = new ethers.Contract(NotarizationSBT, SBT_ABI, this.signer);
+        const anchorAddress = this.deploymentInfo.contracts.CertificationAnchor;
+        if (anchorAddress) this.anchorContract = new ethers.Contract(anchorAddress, ANCHOR_ABI, this.signer);
         this.logger.log(`Connected to contracts on Hardhat node`);
         this.logger.log(`Workflow: ${NotarizationWorkflow}`);
         this.logger.log(`SBT: ${NotarizationSBT}`);
@@ -277,6 +286,34 @@ export class BlockchainService implements OnModuleInit {
   async now(): Promise<number> {
     const b = await this.provider.getBlock('latest');
     return Number(b!.timestamp);
+  }
+
+  get anchorAvailable(): boolean {
+    return this.anchorContract !== null;
+  }
+
+  /** Anchor the Merkle root of a batch of light certifications; returns the batch id. */
+  async anchorBatch(root: string, count: number): Promise<{ batchId: number; txHash: string }> {
+    if (!this.anchorContract) throw new Error('The anchoring contract is not deployed');
+    const tx = await this.anchorContract.anchorBatch(root, count);
+    const receipt = await tx.wait();
+    for (const log of receipt.logs) {
+      try {
+        const parsed = this.anchorContract.interface.parseLog(log);
+        if (parsed?.name === 'BatchAnchored') return { batchId: Number(parsed.args[0]), txHash: receipt.hash };
+      } catch { /* not ours */ }
+    }
+    throw new Error('BatchAnchored event not found');
+  }
+
+  async getAnchorBatch(batchId: number): Promise<{ root: string; count: number; anchoredAt: number } | null> {
+    if (!this.anchorContract) return null;
+    try {
+      const b = await this.anchorContract.getBatch(batchId);
+      return { root: b.root as string, count: Number(b.count), anchoredAt: Number(b.anchoredAt) };
+    } catch {
+      return null;
+    }
   }
 
   async isValid(requestId: string): Promise<boolean> {

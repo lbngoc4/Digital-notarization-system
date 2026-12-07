@@ -12,7 +12,7 @@ import { createHash, randomBytes } from 'crypto';
 import { id as keccakId, verifyTypedData } from 'ethers';
 import { Repository } from 'typeorm';
 import { WorkflowState } from '../../entities/notarization-request.entity';
-import { CaseCheckEntity, CaseComplaintEntity, CaseEntity, CaseEventEntity, CaseEvidenceEntity, CasePartyEntity, CaseSignatureEntity, PartyStatus } from '../../entities/case.entity';
+import { CaseCheckEntity, CaseComplaintEntity, CaseNoteEntity, CaseEntity, CaseEventEntity, CaseEvidenceEntity, CasePartyEntity, CaseSignatureEntity, PartyStatus } from '../../entities/case.entity';
 import { BlockchainService, chainErrorMessage } from '../blockchain/blockchain.service';
 import { SessionService } from '../session/session.service';
 import { CaEnvelope, OrgSealEnvelope, OrgSealPayload, PKIService, SignedPayload, TimestampToken, sha256Hex } from '../pki/pki.service';
@@ -79,6 +79,7 @@ export class CaseService {
     private registry: AssetRegistryService,
     @InjectRepository(CaseCheckEntity) private checks: Repository<CaseCheckEntity>,
     @InjectRepository(CaseComplaintEntity) private complaints: Repository<CaseComplaintEntity>,
+    @InjectRepository(CaseNoteEntity) private notes: Repository<CaseNoteEntity>,
   ) {}
 
   // ---- helpers --------------------------------------------------------------------------------
@@ -387,11 +388,90 @@ export class CaseService {
     return this.checks.find({ where: { caseId: id } });
   }
 
+  // ---- the life of an issued certificate (amend, cancel, correct, copy, court) -----------------------
+
+  /** The certificate an amendment or cancellation is about, after the rules for who may ask. */
+  private async amendmentTarget(profile: CaseProfile, dto: CreateCaseDto): Promise<CaseEntity> {
+    if (!dto.amendsCaseId || !dto.amendKind) throw new BadRequestException('Give both the certificate to amend or cancel and what to do with it');
+    const orig = await this.cases.findOne({ where: { id: dto.amendsCaseId } });
+    if (!orig) throw new NotFoundException('The certificate to amend was not found');
+    if (orig.state !== WorkflowState.NOTARIZED_MINTED || orig.cancelledAt) throw new ConflictException('Only a certificate that is in force can be amended or cancelled');
+    if (orig.expiresAt && orig.expiresAt.getTime() <= Date.now()) throw new ConflictException('This certificate has expired');
+    if (orig.profileId !== profile.id) throw new BadRequestException('An amendment is made under the same kind of transaction as the original');
+    const roles = profile.amendRoles;
+    const required = (await this.partiesOf(orig.id)).filter((p) => !roles || roles.includes(p.role)).map((p) => p.address);
+    const given = dto.parties.map((p) => p.address.toLowerCase());
+    const missing = required.filter((a) => !given.includes(a));
+    if (missing.length) throw new BadRequestException(`Everyone who signed the original must agree: ${missing.length} of them are not among the parties`);
+    return orig;
+  }
+
+  /** The original ends: flagged here, and revoked on-chain when the relayer may (that frees its locks). */
+  private async endCertificate(orig: CaseEntity, cancelledBy: CaseEntity | null, courtRef: string | null, reason: string, actor: string) {
+    orig.cancelledAt = new Date();
+    orig.cancelledByCaseId = cancelledBy?.id ?? null;
+    orig.courtRef = courtRef;
+    let revoked = false;
+    try {
+      if (orig.onChainId && this.chain.isConnected && (await this.chain.relayerIsAdmin())) {
+        await this.chain.revokeRequest(orig.onChainId, reason.slice(0, 200));
+        revoked = true;
+      }
+    } catch (err: any) {
+      this.logger.warn(`Could not revoke case ${orig.id} on-chain: ${err.message}`);
+    }
+    await this.cases.save(orig);
+    await this.log(orig.id, actor, 'CERTIFICATE_ENDED', { by: cancelledBy?.certificateNumber ?? null, courtRef, revokedOnChain: revoked });
+  }
+
+  async addCorrection(id: string, text: string, notary: { id: string }) {
+    const c = await this.load(id);
+    if (c.state !== WorkflowState.NOTARIZED_MINTED || c.cancelledAt) throw new ConflictException('Only a certificate that is in force can be corrected');
+    const seq = (await this.notes.find({ where: { caseId: c.id, kind: 'CORRECTION' } })).length + 1;
+    await this.notes.save(this.notes.create({ caseId: c.id, kind: 'CORRECTION', seq, text: text.trim(), by: `notary:${notary.id}` }));
+    await this.log(c.id, `notary:${notary.id}`, 'CORRECTED', { seq });
+    return { certificateNumber: c.certificateNumber, correction: seq };
+  }
+
+  async courtRevoke(id: string, courtDecision: string, reason: string, notary: { id: string }) {
+    const c = await this.load(id);
+    if (c.state !== WorkflowState.NOTARIZED_MINTED || c.cancelledAt) throw new ConflictException('Only a certificate that is in force can be revoked');
+    await this.endCertificate(c, null, courtDecision.trim(), `Court decision ${courtDecision.trim()}: ${reason.trim()}`, `notary:${notary.id}`);
+    return { certificateNumber: c.certificateNumber, courtRef: c.courtRef };
+  }
+
+  /** A certified copy of the notarized document. Only for a certificate in force; a party may ask, the notary needs a reason. */
+  async issueCopy(id: string, actor: Actor, reason?: string) {
+    const c = await this.load(id);
+    this.assertCanRead(c, actor);
+    if (c.state !== WorkflowState.NOTARIZED_MINTED || c.cancelledAt) throw new ConflictException('A copy is issued only for a certificate that is in force');
+    if (c.expiresAt && c.expiresAt.getTime() <= Date.now()) throw new ConflictException('This certificate has expired');
+    if (!actor.citizen && this.profileOf(c).sealedRecord) throw new ForbiddenException('The content of this certificate is confidential: only the person it concerns may have a copy');
+    if (this.chain.isConnected && !(await this.chain.isValid(c.onChainId))) throw new ConflictException('The chain no longer holds this certificate as valid');
+    let by: string;
+    let text: string;
+    if (actor.citizen) {
+      const me = this.partyOf(await this.partiesOf(c.id), actor);
+      by = `party:${me.address}`;
+      text = `to the ${me.role.toLowerCase()}`;
+    } else {
+      if (String(reason ?? '').trim().length < 10) throw new BadRequestException('Say why the copy is issued (at least 10 characters)');
+      by = `notary:${actor.notary!.id}`;
+      text = reason!.trim();
+    }
+    const seq = (await this.notes.find({ where: { caseId: c.id, kind: 'COPY' } })).length + 1;
+    await this.notes.save(this.notes.create({ caseId: c.id, kind: 'COPY', seq, text, by }));
+    await this.log(c.id, by, 'COPY_ISSUED', { seq });
+    return { number: `${c.certificateNumber}/BS-${seq}`, certificateNumber: c.certificateNumber, issuedAt: new Date().toISOString() };
+  }
+
   async createCase(dto: CreateCaseDto) {
     const profile = findProfile(dto.profileId);
     if (!profile) throw new NotFoundException(`Unknown transaction type ${dto.profileId}`);
     const problem = checkParties(profile, dto.parties);
     if (problem) throw new BadRequestException(problem);
+    // An amendment or cancellation is a NEW case linked to the issued one, agreed by everyone who signed it
+    const original = dto.amendsCaseId || dto.amendKind ? await this.amendmentTarget(profile, dto) : null;
 
     const channel = dto.channel ?? 'E_DIRECT';
     if (!profile.channels.includes(channel)) {
@@ -423,7 +503,7 @@ export class CaseService {
     if (dup && dup.state !== WorkflowState.REVOKED) throw new ConflictException('This document already has an active notarization request');
 
     // The asset: named, looked up, and not already under another notarization (whatever that document is)
-    const asset = this.assetOf(profile, dto.assetRef);
+    const asset = original ? null : this.assetOf(profile, dto.assetRef);
     let openingChecks: CheckRow[] = [];
     if (asset) {
       const sameAsset = await this.cases.find({ where: { assetKey: asset.key } });
@@ -466,6 +546,8 @@ export class CaseService {
         expiresAt,
         assetRef: asset?.ref ?? null,
         assetKey: asset?.key ?? null,
+        amendsCaseId: original?.id ?? null,
+        amendKind: original ? dto.amendKind : null,
         channel,
         urgent: !!dto.urgent,
         needsWitness: !!dto.needsWitness,
@@ -860,6 +942,10 @@ export class CaseService {
     const saved = await this.saveWithCertificateNumber(c);
     await this.log(c.id, `notary:${notary.id}`, 'MINTED', { tokenId, certificateNumber: saved.certificateNumber });
     await this.deliver(saved);
+    if (saved.amendsCaseId && saved.amendKind === 'CANCEL') {
+      const orig = await this.cases.findOne({ where: { id: saved.amendsCaseId } });
+      if (orig && !orig.cancelledAt) await this.endCertificate(orig, saved, null, `Cancelled by certificate ${saved.certificateNumber}`, `notary:${notary.id}`);
+    }
     return this.view(saved, { notary });
   }
 
@@ -1039,6 +1125,13 @@ export class CaseService {
       };
     }
 
+    valid = valid && !c.cancelledAt;
+    const hidden = !!profile?.sealedRecord;
+    const notes = await this.notes.find({ where: { caseId: c.id } });
+    const issued = (await this.cases.find({ where: { amendsCaseId: c.id } })).filter((x) => x.state === WorkflowState.NOTARIZED_MINTED && x.certificateNumber);
+    const canceller = c.cancelledByCaseId ? await this.cases.findOne({ where: { id: c.cancelledByCaseId } }) : null;
+    const amended = c.amendsCaseId ? await this.cases.findOne({ where: { id: c.amendsCaseId } }) : null;
+
     let caValidation: any = null;
     if (c.caEnvelope) {
       try {
@@ -1079,7 +1172,6 @@ export class CaseService {
     const videoSessions = await Promise.all(list.map((p) => this.sessions.getEvidence(p.videoRoomId)));
     const sigs = await this.signatures.find({ where: { caseId: c.id } });
     // A sealed record (a will) says only that a valid certificate exists: no type, no person, no document location
-    const hidden = !!profile?.sealedRecord;
     return {
       source,
       tokenId: c.sbtTokenId,
@@ -1089,6 +1181,13 @@ export class CaseService {
       caValidation,
       videoSession: hidden ? null : (videoSessions[0] ?? null),
       case: {
+        cancelled: c.cancelledAt ? { at: c.cancelledAt, by: canceller?.certificateNumber ?? null, court: c.courtRef ?? null } : null,
+        amendments: issued.map((x) => ({ kind: x.amendKind, certificateNumber: x.certificateNumber })),
+        amends: amended ? { certificateNumber: amended.certificateNumber, kind: c.amendKind } : null,
+        // The text of a correction can reveal the content: a sealed record shows only how many there are
+        corrections: hidden ? [] : notes.filter((n) => n.kind === 'CORRECTION').map((n) => ({ text: n.text, at: n.createdAt })),
+        correctionCount: notes.filter((n) => n.kind === 'CORRECTION').length,
+        copiesIssued: notes.filter((n) => n.kind === 'COPY').length,
         sealed: hidden,
         channel: c.channel,
         urgent: c.urgent,
