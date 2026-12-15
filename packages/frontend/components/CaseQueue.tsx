@@ -23,7 +23,7 @@ export function CaseQueue() {
             <div>
               <p className="font-medium">{c.profile?.name.replace(/_/g, ' ').toLowerCase() ?? c.profileId} · {c.docName}</p>
               <p className="text-xs text-text-secondary">
-                {c.parties.filter((p) => p.status === 'JOINED').length}/{c.parties.length} joined · {c.signedCount} signed · {caseStateLabel(c.state)}
+                {c.parties.filter((p) => p.status === 'JOINED').length}/{c.parties.length} joined · {c.signedCount} signed · {c.cancelledAt ? 'Revoked' : caseStateLabel(c.state)}
               </p>
             </div>
             <Link href={`/notary/case/${c.id}`} className="btn-primary text-xs px-3 py-1.5">{c.state === 'NOTARIZED_MINTED' ? 'View' : 'Open'}</Link>

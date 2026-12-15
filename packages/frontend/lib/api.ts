@@ -15,6 +15,7 @@ export interface NotaryProfile {
   did: string;
   address: string;
   caProvider: string;
+  role?: 'notary' | 'admin';
 }
 export interface NotarySession {
   token: string;
@@ -42,6 +43,8 @@ export function clearNotary() {
 backendApi.interceptors.request.use((cfg) => {
   // An explicit Authorization header (e.g. a citizen token) wins over the stored notary session
   if (cfg.headers.has('Authorization')) return cfg;
+  // The admin console sends its own token; a notary session must never be attached to an admin call
+  if (String(cfg.url || '').includes('/api/admin')) return cfg;
   const session = getStoredNotary();
   if (session) cfg.headers.set('Authorization', 'Bearer ' + session.token);
   return cfg;
@@ -66,7 +69,7 @@ backendApi.interceptors.response.use(
   (res) => res,
   (err) => {
     const url = String(err?.config?.url || '');
-    if (err?.response?.status === 401 && getStoredNotary() && !url.includes('/auth/notary/login')) {
+    if (err?.response?.status === 401 && getStoredNotary() && !url.includes('/auth/notary/login') && !url.includes('/api/admin') && !url.includes('/auth/admin')) {
       clearNotary();
       if (typeof window !== 'undefined') window.location.assign('/notary/login?expired=1');
     }
@@ -76,6 +79,8 @@ backendApi.interceptors.response.use(
 
 export async function loginNotary(username: string, password: string): Promise<NotarySession> {
   const res = await backendApi.post('/api/auth/notary/login', { username, password });
+  // An administrator signs in on the admin page: the same account must not open the notary workspace
+  if (res.data.notary?.role === 'admin') throw Object.assign(new Error('This is an administrator account. Use the administrator sign-in.'), { code: 'WRONG_ROLE' });
   return { token: res.data.accessToken, notary: res.data.notary };
 }
 
@@ -232,6 +237,7 @@ export interface CaseView {
   amendsCaseId?: string | null;
   amendKind?: string | null;
   cancelledAt?: string | null;
+  courtRef?: string | null;
   channel?: string;
   urgent?: boolean;
   needsWitness?: boolean;

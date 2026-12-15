@@ -190,8 +190,12 @@ async function main() {
   const lateCopy = await status(axios.post(`${API}/api/cases/${orig.id}/copies`, {}, orig.aliceAuth));
   check('nor a copy (409)', lateCopy.status === 409, m(lateCopy));
 
-  const court = await status(axios.post(`${API}/api/cases/${amend.id}/court-revoke`, { courtDecision: 'Decision 12/2026/QD-TA, district court', reason: 'The amendment was obtained by deceit.' }, nAuth));
-  check('a court decision revokes a certificate (200)', court.status === 200, m(court));
+  const asNotary = await status(axios.post(`${API}/api/cases/${amend.id}/court-revoke`, { courtDecision: 'Decision 12/2026/QD-TA, district court', reason: 'The amendment was obtained by deceit.' }, nAuth));
+  check('a notary cannot revoke a certificate (401/403)', asNotary.status === 401 || asNotary.status === 403, m(asNotary));
+  const al = await axios.post(`${API}/api/auth/notary/login`, { username: 'admin1', password: process.env.ADMIN_DEMO_PASSWORD || 'admin123' });
+  const aAuth = { headers: { Authorization: `Bearer ${al.data.accessToken}` } };
+  const court = await status(axios.post(`${API}/api/cases/${amend.id}/court-revoke`, { courtDecision: 'Decision 12/2026/QD-TA, district court', reason: 'The amendment was obtained by deceit.' }, aAuth));
+  check('an administrator revokes a certificate on a court decision (200)', court.status === 200 && court.data?.revokedOnChain === true, m(court));
   const vc = await verify(amend.number);
   check('the decision is recorded and shown; the certificate is not valid', vc.valid === false && /12\/2026/.test(vc.case.cancelled?.court ?? ''));
 

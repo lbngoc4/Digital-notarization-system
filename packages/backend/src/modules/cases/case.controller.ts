@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { AdminGuard } from '../auth/admin.guard';
 import { NotaryGuard } from '../auth/notary.guard';
 import { ParticipantGuard } from '../auth/participant.guard';
 import { CaseService } from './case.service';
@@ -139,12 +140,12 @@ export class CaseController {
     return this.cases.addCorrection(id, body.text, req.notary);
   }
 
-  /** Revoke an issued certificate on a court decision (the decision is recorded and shown) */
+  /** Revoke an issued certificate on a court decision (the decision is recorded and shown). Administrator only. */
   @Post(':id/court-revoke')
-  @UseGuards(NotaryGuard)
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   courtRevoke(@Param('id') id: string, @Body() body: CourtRevokeDto, @Req() req: any) {
-    return this.cases.courtRevoke(id, body.courtDecision, body.reason, req.notary);
+    return this.cases.courtRevoke(id, body.courtDecision, body.reason, req.admin);
   }
 
   /** A certified copy of the notarized document: for a party, or for the notary with a reason; only while valid */

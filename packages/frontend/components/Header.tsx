@@ -4,6 +4,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useNotaryAuth } from '@/contexts/NotaryAuthContext';
+import { clearAdmin, getStoredAdmin } from '@/lib/admin';
 import { Shield, Wallet, Sun, Moon, LogOut, UserCheck } from 'lucide-react';
 
 export default function Header() {
@@ -13,6 +14,8 @@ export default function Header() {
   const pathname = usePathname();
   const router = useRouter();
   const onNotaryArea = pathname?.startsWith('/notary');
+  const onAdminArea = pathname?.startsWith('/admin');
+  const adminSession = onAdminArea ? getStoredAdmin() : null;
 
   const shortAddress = (addr: string) => `${addr.substring(0, 6)}…${addr.substring(addr.length - 4)}`;
 
@@ -34,6 +37,7 @@ export default function Header() {
           <Link href="/citizen/login" className={navLink}>For citizens</Link>
           <Link href="/notary/dashboard" className={navLink}>For notaries</Link>
           <Link href="/verify" className={navLink}>Verify a certificate</Link>
+          <Link href="/admin/dashboard" className={navLink}>Administration</Link>
         </nav>
 
         <div className="flex items-center gap-2">
@@ -46,7 +50,19 @@ export default function Header() {
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          {onNotaryArea ? (
+          {onAdminArea ? (
+            adminSession && (
+              <>
+                <span className="hidden sm:flex items-center gap-2 px-3 py-2 text-sm">
+                  <UserCheck className="w-4 h-4 text-accent-primary" />
+                  <span className="font-medium text-text-primary">{adminSession.admin.name}</span>
+                </span>
+                <button onClick={() => { clearAdmin(); router.push('/admin/login'); }} className="btn-secondary text-sm py-2">
+                  <LogOut className="w-4 h-4" /> Sign out
+                </button>
+              </>
+            )
+          ) : onNotaryArea ? (
             notary && (
               <>
                 <span className="hidden sm:flex items-center gap-2 px-3 py-2 text-sm">

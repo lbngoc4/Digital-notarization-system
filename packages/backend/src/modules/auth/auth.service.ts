@@ -1,7 +1,7 @@
 import { HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as jwt from 'jsonwebtoken';
-import { DUMMY_HASH, NotaryAccount, getNotaryAccounts, verifyPassword } from './notary-accounts';
+import { DUMMY_HASH, NotaryAccount, getAdminAccounts, getNotaryAccounts, verifyPassword } from './notary-accounts';
 
 export interface NotaryProfile {
   id: string;
@@ -10,6 +10,7 @@ export interface NotaryProfile {
   did: string;
   address: string;
   caProvider: string;
+  role: 'notary' | 'admin';
 }
 
 const TOKEN_TTL_SECONDS = 8 * 60 * 60; // one working day
@@ -36,7 +37,7 @@ export class AuthService {
   }
 
   private toProfile(a: NotaryAccount): NotaryProfile {
-    return { id: a.id, username: a.username, name: a.name, did: a.did, address: a.address, caProvider: a.caProvider };
+    return { id: a.id, username: a.username, name: a.name, did: a.did, address: a.address, caProvider: a.caProvider, role: a.role === 'admin' ? 'admin' : 'notary' };
   }
 
   async loginNotary(username: string, password: string) {
@@ -46,7 +47,7 @@ export class AuthService {
       throw new HttpException('Too many failed attempts. Please try again in a few minutes.', HttpStatus.TOO_MANY_REQUESTS);
     }
 
-    const account = getNotaryAccounts().find((a) => a.username === key);
+    const account = [...getNotaryAccounts(), ...getAdminAccounts()].find((a) => a.username === key);
     // Always run a full scrypt verification (against a dummy hash for unknown users) so timing does not reveal usernames
     const ok = verifyPassword(password || '', account ? account.passwordHash : DUMMY_HASH) && !!account;
 
@@ -58,7 +59,7 @@ export class AuthService {
 
     this.failures.delete(key);
     const notary = this.toProfile(account!);
-    const accessToken = jwt.sign({ sub: notary.id, role: 'notary', ...notary }, this.secret, { expiresIn: TOKEN_TTL_SECONDS });
+    const accessToken = jwt.sign({ ...notary, sub: notary.id }, this.secret, { expiresIn: TOKEN_TTL_SECONDS });
     return { accessToken, expiresIn: TOKEN_TTL_SECONDS, notary };
   }
 
@@ -69,6 +70,18 @@ export class AuthService {
       if (p.role !== 'notary') return null;
       // Re-read the account so a removed notary loses access immediately
       const account = getNotaryAccounts().find((a) => a.id === p.sub);
+      return account ? this.toProfile(account) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Returns the administrator profile for a valid admin token, or null. A notary token never passes. */
+  verifyAdminToken(token: string): NotaryProfile | null {
+    try {
+      const p = jwt.verify(token, this.secret) as any;
+      if (p.role !== 'admin') return null;
+      const account = getAdminAccounts().find((a) => a.id === p.sub);
       return account ? this.toProfile(account) : null;
     } catch {
       return null;

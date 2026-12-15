@@ -26,6 +26,11 @@ export class CaseProfilesService implements OnApplicationBootstrap {
     }
   }
 
+  /** Check this profile against the chain again next time (after an administrator switched it on or off). */
+  forget(p: CaseProfile) {
+    this.verified.delete(profileKey(p));
+  }
+
   list(): CaseProfile[] {
     return CASE_PROFILES;
   }

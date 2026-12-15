@@ -3,6 +3,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { CitizenAuthService } from './citizen-auth.service';
 import { ChallengeDto } from './dto/challenge.dto';
 import { AuthService } from './auth.service';
+import { AdminGuard } from './admin.guard';
 import { NotaryGuard } from './notary.guard';
 
 @Controller('auth')
@@ -26,6 +27,13 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   login(@Body() body: { username?: string; password?: string }) {
     return this.auth.loginNotary(body?.username ?? '', body?.password ?? '');
+  }
+
+  /** Lets the admin console check that a stored admin token is still valid. */
+  @Get('admin/me')
+  @UseGuards(AdminGuard)
+  adminMe(@Req() req: any) {
+    return { admin: req.admin };
   }
 
   /** Lets the frontend check that a stored token is still valid. */

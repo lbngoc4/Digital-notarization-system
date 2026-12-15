@@ -43,7 +43,9 @@ export default function NotaryLogin() {
     } catch (err: any) {
       const status = err?.response?.status;
       setError(
-        status === 429
+        err?.code === 'WRONG_ROLE'
+          ? err.message
+          : status === 429
           ? 'Too many failed attempts. Please wait a few minutes and try again.'
           : status === 401
             ? 'Incorrect username or password.'

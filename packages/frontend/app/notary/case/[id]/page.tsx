@@ -276,6 +276,13 @@ export default function NotaryCase() {
         </div>
       )}
 
+      {view?.cancelledAt && (
+        <div role="alert" className="flex gap-2 p-3 rounded-lg border border-status-error/40 bg-status-error/10 text-status-error text-sm">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>This certificate was revoked on {new Date(view.cancelledAt).toLocaleString()}{view.courtRef ? ` on the court decision ${view.courtRef}` : ''}. It is no longer valid and takes no further step. Only an administrator can revoke a certificate.</span>
+        </div>
+      )}
+
       {view?.rejected && (
         <div role="alert" className="flex gap-2 p-3 rounded-lg border border-status-error/40 bg-status-error/10 text-status-error text-sm">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" /><span>You refused this case: {view.rejectReason}</span>

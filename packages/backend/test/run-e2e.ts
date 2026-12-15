@@ -123,7 +123,9 @@ async function main() {
 
     // The inheritance script moves the chain clock forward (a 15-day notice), so it must stay last.
     // The original single-citizen flow first, then the multi-party case; stop at the first script that fails
-    for (const script of ['test/e2e-flow.ts', 'test/e2e-cases.ts', 'test/e2e-sale.ts', 'test/e2e-will.ts', 'test/e2e-lifecycle.ts', 'test/e2e-inheritance.ts']) {
+    // E2E_ONLY=inheritance runs just the scripts whose name contains that text (to isolate one on a fresh chain)
+    const only = process.env.E2E_ONLY;
+    for (const script of ['test/e2e-flow.ts', 'test/e2e-cases.ts', 'test/e2e-sale.ts', 'test/e2e-will.ts', 'test/e2e-lifecycle.ts', 'test/e2e-inheritance.ts'].filter((x) => !only || x.includes(only))) {
       console.log(`\n=== ${script} ===`);
       const run = spawnSync('npx', ['ts-node', '--transpile-only', script], {
         cwd: pkg('backend'),

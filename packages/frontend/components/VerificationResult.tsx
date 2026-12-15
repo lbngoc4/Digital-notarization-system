@@ -20,7 +20,7 @@ export interface VerificationData {
   caseInfo?: { profileId: string; expiresAt?: string | null; parties: { role: string; signed: boolean }[]; officeSealValid?: boolean; timeStamp?: string | null; assetChecked?: boolean; pageCount?: number; pagesAcknowledged?: number; sealed?: boolean; partyCount?: number; urgent?: boolean; channel?: string; cancelled?: { at: string; by: string | null; court: string | null } | null; amendments?: { kind: string; certificateNumber: string }[]; amends?: { certificateNumber: string; kind: string } | null; corrections?: { text: string; at: string }[]; correctionCount?: number; copiesIssued?: number };
 }
 
-type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
+type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked'; cancelled?: { at: string; by: string | null; court: string | null } | null } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
 
 const caName = (did?: string) => {
   const m = did?.match(/vnpt|viettel|misa/i);
@@ -63,6 +63,12 @@ export function VerificationResult({ outcome }: { outcome: Outcome }) {
         <div>
           <h2 className="text-xl font-bold mb-1">{info.title}</h2>
           <p className="text-text-secondary">{info.text}</p>
+          {outcome.state === 'revoked' && outcome.cancelled && (
+            <p className="text-sm text-text-secondary mt-2">
+              Revoked on {new Date(outcome.cancelled.at).toLocaleDateString()}
+              {outcome.cancelled.court ? ` on the court decision: ${outcome.cancelled.court}` : outcome.cancelled.by ? `, cancelled by certificate ${outcome.cancelled.by}` : ''}.
+            </p>
+          )}
         </div>
       </div>
     );

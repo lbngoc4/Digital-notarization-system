@@ -406,22 +406,34 @@ export class CaseService {
     return orig;
   }
 
-  /** The original ends: flagged here, and revoked on-chain when the relayer may (that frees its locks). */
-  private async endCertificate(orig: CaseEntity, cancelledBy: CaseEntity | null, courtRef: string | null, reason: string, actor: string) {
+  /**
+   * The original ends: flagged here, and revoked on-chain when the relayer may (that frees its locks).
+   * Never silent: when the chain could not be told, the answer says so and why, and the event log keeps it, so an
+   * administrator can retry (retryChainRevoke).
+   */
+  private async endCertificate(orig: CaseEntity, cancelledBy: CaseEntity | null, courtRef: string | null, reason: string, actor: string): Promise<{ revokedOnChain: boolean; onChainError?: string }> {
     orig.cancelledAt = new Date();
     orig.cancelledByCaseId = cancelledBy?.id ?? null;
     orig.courtRef = courtRef;
     let revoked = false;
-    try {
-      if (orig.onChainId && this.chain.isConnected && (await this.chain.relayerIsAdmin())) {
-        await this.chain.revokeRequest(orig.onChainId, reason.slice(0, 200));
-        revoked = true;
+    let onChainError: string | undefined;
+    if (!orig.onChainId) onChainError = 'The case has no record on the chain';
+    else if (!this.chain.isConnected) onChainError = 'The blockchain is not available';
+    else {
+      try {
+        if (!(await this.chain.relayerIsAdmin())) onChainError = 'The service key does not hold the administrator role on the contract';
+        else {
+          await this.chain.revokeRequest(orig.onChainId, reason.slice(0, 200));
+          revoked = true;
+        }
+      } catch (err: any) {
+        onChainError = chainErrorMessage(err);
+        this.logger.warn(`Could not revoke case ${orig.id} on-chain: ${onChainError}`);
       }
-    } catch (err: any) {
-      this.logger.warn(`Could not revoke case ${orig.id} on-chain: ${err.message}`);
     }
     await this.cases.save(orig);
-    await this.log(orig.id, actor, 'CERTIFICATE_ENDED', { by: cancelledBy?.certificateNumber ?? null, courtRef, revokedOnChain: revoked });
+    await this.log(orig.id, actor, 'CERTIFICATE_ENDED', { by: cancelledBy?.certificateNumber ?? null, courtRef, revokedOnChain: revoked, onChainError: onChainError ?? null, reason: reason.slice(0, 200) });
+    return { revokedOnChain: revoked, ...(onChainError ? { onChainError } : {}) };
   }
 
   async addCorrection(id: string, text: string, notary: { id: string }) {
@@ -433,11 +445,67 @@ export class CaseService {
     return { certificateNumber: c.certificateNumber, correction: seq };
   }
 
-  async courtRevoke(id: string, courtDecision: string, reason: string, notary: { id: string }) {
+  /** Revoke on a court decision. Administrator only: a notary cannot end a certificate. */
+  async courtRevoke(id: string, courtDecision: string, reason: string, admin: { id: string }) {
     const c = await this.load(id);
     if (c.state !== WorkflowState.NOTARIZED_MINTED || c.cancelledAt) throw new ConflictException('Only a certificate that is in force can be revoked');
-    await this.endCertificate(c, null, courtDecision.trim(), `Court decision ${courtDecision.trim()}: ${reason.trim()}`, `notary:${notary.id}`);
-    return { certificateNumber: c.certificateNumber, courtRef: c.courtRef };
+    const end = await this.endCertificate(c, null, courtDecision.trim(), `Court decision ${courtDecision.trim()}: ${reason.trim()}`, `admin:${admin.id}`);
+    return { certificateNumber: c.certificateNumber, courtRef: c.courtRef, ...end };
+  }
+
+  /** Revoke for an administrative reason (an error found in the certificate, fraud found by the office...). */
+  async adminRevoke(id: string, reason: string, admin: { id: string }) {
+    const c = await this.load(id);
+    if (c.state !== WorkflowState.NOTARIZED_MINTED || c.cancelledAt) throw new ConflictException('Only a certificate that is in force can be revoked');
+    const end = await this.endCertificate(c, null, null, `Administrative revocation: ${reason.trim()}`, `admin:${admin.id}`);
+    return { certificateNumber: c.certificateNumber, ...end };
+  }
+
+  /**
+   * A certificate ended here whose revocation did not reach the chain (key was not admin, node down...) still reads as
+   * valid on-chain. This tells the chain again. Fails loudly, with the reason, when it still cannot.
+   */
+  async retryChainRevoke(id: string, admin: { id: string }) {
+    const c = await this.load(id);
+    if (!c.cancelledAt) throw new ConflictException('This certificate has not been ended, so there is nothing to send to the chain');
+    this.assertChain();
+    if (!c.onChainId) throw new ConflictException('The case has no record on the chain');
+    if (await this.chain.isRevoked(c.onChainId)) throw new ConflictException('The chain already holds this certificate as revoked');
+    if (!(await this.chain.relayerIsAdmin())) throw new ServiceUnavailableException('The service key does not hold the administrator role on the contract, so it cannot revoke');
+    try {
+      await this.chain.revokeRequest(c.onChainId, `Administrative retry for ${c.certificateNumber ?? c.id}`);
+    } catch (err: any) {
+      throw new ServiceUnavailableException(`The chain refused the revocation: ${chainErrorMessage(err)}`);
+    }
+    await this.log(c.id, `admin:${admin.id}`, 'CHAIN_REVOKE_RETRIED', { revokedOnChain: true });
+    return { certificateNumber: c.certificateNumber, revokedOnChain: true };
+  }
+
+  /** Light rows for the administrator: every certificate with whether the chain agrees that it is revoked. */
+  async adminList() {
+    const all = await this.cases.find({ order: { createdAt: 'DESC' } });
+    return Promise.all(
+      all.map(async (c) => {
+        let chainRevoked: boolean | null = null;
+        if (c.onChainId && this.chain.isConnected && c.cancelledAt) {
+          try { chainRevoked = await this.chain.isRevoked(c.onChainId); } catch { chainRevoked = null; }
+        }
+        return {
+          id: c.id,
+          certificateNumber: c.certificateNumber ?? null,
+          profileId: c.profileId,
+          state: c.state,
+          onChainId: c.onChainId ?? null,
+          createdAt: c.createdAt,
+          expiresAt: c.expiresAt,
+          rejected: !!c.rejectedAt,
+          cancelledAt: c.cancelledAt ?? null,
+          courtRef: c.courtRef ?? null,
+          /** ended here but the chain still holds it as valid: needs a retry */
+          chainOutOfStep: !!c.cancelledAt && chainRevoked === false,
+        };
+      }),
+    );
   }
 
   /** A certified copy of the notarized document. Only for a certificate in force; a party may ask, the notary needs a reason. */

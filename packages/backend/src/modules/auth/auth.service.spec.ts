@@ -45,4 +45,15 @@ describe('AuthService (notary login)', () => {
     expect(service.verifyNotaryToken(jwt.sign({ sub: 'notary-99', role: 'notary' }, SECRET))).toBeNull();
     expect(service.verifyNotaryToken(jwt.sign({ sub: 'notary-1', role: 'notary' }, SECRET))?.id).toBe('notary-1');
   });
+
+  it('an administrator signs in with the admin role; roles never mix', async () => {
+    const res = await service.loginNotary('admin1', 'admin123');
+    expect(res.notary.role).toBe('admin');
+    expect(service.verifyAdminToken(res.accessToken)?.id).toBe('admin-1');
+    expect(service.verifyNotaryToken(res.accessToken)).toBeNull();
+    const n = await service.loginNotary('notary1', 'notary123');
+    expect(n.notary.role).toBe('notary');
+    expect(service.verifyAdminToken(n.accessToken)).toBeNull();
+    expect(service.verifyAdminToken(jwt.sign({ sub: 'notary-1', role: 'admin' }, SECRET))).toBeNull();
+  });
 });

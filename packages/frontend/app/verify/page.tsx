@@ -4,7 +4,7 @@ import { Search, Loader2 } from 'lucide-react';
 import { VerificationResult, VerificationData } from '@/components/VerificationResult';
 import { verifyByTokenId, verifyByDocHash, verifyCertification, Certification } from '@/lib/api';
 
-type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked' } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
+type Outcome = { state: 'valid'; data: VerificationData } | { state: 'revoked'; cancelled?: { at: string; by: string | null; court: string | null } | null } | { state: 'expired' } | { state: 'notfound' } | { state: 'error' };
 
 export default function VerifyPortal() {
   const [searchValue, setSearchValue] = useState('');
@@ -38,8 +38,9 @@ export default function VerifyPortal() {
         setOutcome({ state: 'expired' });
         return;
       }
-      if (rec.status && rec.status !== 'ACTIVE' && rec.status !== 'NOTARIZED_MINTED') {
-        setOutcome({ state: 'revoked' });
+      // Ended in the office (cancelled, court, revoked) even when the chain record still reads active: never show it as valid
+      if (res.case?.cancelled || (rec.status && rec.status !== 'ACTIVE' && rec.status !== 'NOTARIZED_MINTED')) {
+        setOutcome({ state: 'revoked', cancelled: res.case?.cancelled ?? null });
         return;
       }
       // On-chain records carry a unix timestamp (seconds); the DB fallback carries an ISO date.

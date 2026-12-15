@@ -14,6 +14,8 @@ export interface NotaryAccount {
   address: string;
   /** Certificate authority this notary's certificate was issued by */
   caProvider: string;
+  /** `admin` runs the system (notaries, profiles, pause, revocation) and never notarizes; default `notary` */
+  role?: 'notary' | 'admin';
 }
 
 const N = 16384;
@@ -77,6 +79,20 @@ function demoAccounts(): NotaryAccount[] {
   ];
 }
 
+/** Demo administrator: Hardhat account #0, the deployer, which holds ADMIN_ROLE on the contract. Development only. */
+function demoAdmin(): NotaryAccount {
+  return {
+    id: 'admin-1',
+    username: 'admin1',
+    passwordHash: hashPassword(process.env.ADMIN_DEMO_PASSWORD || 'admin123'),
+    name: 'System Administrator',
+    did: 'did:admin:system_01',
+    address: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
+    caProvider: 'n/a',
+    role: 'admin',
+  };
+}
+
 function validate(accounts: any): NotaryAccount[] {
   if (!Array.isArray(accounts) || accounts.length === 0) throw new Error('notary accounts file must be a non-empty array');
   const ids = new Set<string>();
@@ -85,6 +101,7 @@ function validate(accounts: any): NotaryAccount[] {
       if (typeof a?.[k] !== 'string' || !a[k]) throw new Error(`notary account is missing "${k}"`);
     }
     if (!a.passwordHash.startsWith('scrypt$')) throw new Error(`notary ${a.id}: passwordHash must be an scrypt hash (npm run hash-password)`);
+    if (a.role !== undefined && a.role !== 'notary' && a.role !== 'admin') throw new Error(`account ${a.id}: role must be "notary" or "admin"`);
     if (ids.has(a.id)) throw new Error(`duplicate notary id ${a.id}`);
     ids.add(a.id);
   }
@@ -100,12 +117,21 @@ let cache: NotaryAccount[] | undefined;
  *  - otherwise (production): refuse, there is no safe default
  */
 export function getNotaryAccounts(): NotaryAccount[] {
+  return allAccounts().filter((a) => a.role !== 'admin');
+}
+
+/** Administrator accounts: same directory, role "admin". They sign in like a notary but never act as one. */
+export function getAdminAccounts(): NotaryAccount[] {
+  return allAccounts().filter((a) => a.role === 'admin');
+}
+
+function allAccounts(): NotaryAccount[] {
   if (cache) return cache;
   const file = process.env.NOTARY_ACCOUNTS_FILE;
   if (file) {
     cache = validate(JSON.parse(fs.readFileSync(file, 'utf8')));
   } else if (!isProduction()) {
-    cache = demoAccounts();
+    cache = [...demoAccounts(), demoAdmin()];
   } else {
     throw new Error('NOTARY_ACCOUNTS_FILE is required in production');
   }

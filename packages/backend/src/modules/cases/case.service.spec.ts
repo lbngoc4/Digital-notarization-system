@@ -1215,6 +1215,38 @@ describe('the life of an issued certificate: amend, cancel, correct, copy, court
     await expect(ctx.svc.courtRevoke(orig.id, 'Decision again', 'a second time over', notary)).rejects.toThrow(/in force/);
   });
 
+  it('revocation says plainly when the chain was not told, and can be sent again', async () => {
+    const ctx = setup();
+    ctx.chain.relayerIsAdmin = jest.fn(async () => false);
+    ctx.chain.isRevoked = jest.fn(async () => false);
+    ctx.chain.revokeRequest = jest.fn(async () => '0xtx');
+    const orig = await mint(ctx, 'original');
+    const r: any = await ctx.svc.adminRevoke(orig.id, 'An error was found in the certificate.', notary);
+    expect(r.revokedOnChain).toBe(false);
+    expect(r.onChainError).toMatch(/administrator role/);
+    expect(ctx.chain.revokeRequest).not.toHaveBeenCalled();
+    const row = (await ctx.svc.adminList()).find((x: any) => x.id === orig.id)!;
+    expect(row.chainOutOfStep).toBe(true);
+    await expect(ctx.svc.retryChainRevoke(orig.id, notary)).rejects.toThrow(/administrator role/);
+    ctx.chain.relayerIsAdmin = jest.fn(async () => true);
+    const again: any = await ctx.svc.retryChainRevoke(orig.id, notary);
+    expect(again.revokedOnChain).toBe(true);
+    expect(ctx.chain.revokeRequest).toHaveBeenCalledTimes(1);
+    ctx.chain.isRevoked = jest.fn(async () => true);
+    await expect(ctx.svc.retryChainRevoke(orig.id, notary)).rejects.toThrow(/already holds/);
+  });
+
+  it('an administrative revocation is recorded with its reason and ends the certificate', async () => {
+    const ctx = setup();
+    withAdmin(ctx);
+    const orig = await mint(ctx, 'original');
+    const r: any = await ctx.svc.adminRevoke(orig.id, 'An error was found in the certificate.', notary);
+    expect(r.revokedOnChain).toBe(true);
+    expect(ctx.chain.revokeRequest).toHaveBeenCalledWith('7', expect.stringContaining('Administrative revocation'));
+    expect((await verifyOf(ctx, orig.id)).valid).toBe(false);
+    await expect(ctx.svc.adminRevoke(orig.id, 'again, for no good reason', notary)).rejects.toThrow(/in force/);
+  });
+
   it('a copy of a confidential certificate (a will) is not issued to the notary', async () => {
     const ctx = setup();
     const will: any = await ctx.svc.createCase(createDto({ profileId: 'WILL', docHash: hashOf(docOf('will')), parties: [{ role: 'TESTATOR', address: alice.address }] }) as any);

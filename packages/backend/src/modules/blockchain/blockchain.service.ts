@@ -23,6 +23,14 @@ const WORKFLOW_ABI = [
   'function isValid(uint256 requestId) external view returns (bool)',
   'function eip712Domain() external view returns (bytes1 fields, string name, string version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] extensions)',
   'function hasRole(bytes32 role, address account) external view returns (bool)',
+  'function paused() external view returns (bool)',
+  'function pause() external',
+  'function unpause() external',
+  'function addNotary(address notary) external',
+  'function removeNotary(address notary) external',
+  'function setProfileActive(bytes32 profileId, bool active) external',
+  'event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender)',
+  'event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender)',
   'error BadProfileId()',
   'error ProfileAlreadyRegistered()',
   'error EmptyProfileHash()',
@@ -240,6 +248,57 @@ export class BlockchainService implements OnModuleInit {
     return wf.hasRole(ethers.id('ADMIN_ROLE'), await this.signer.getAddress());
   }
 
+  async relayerAddress(): Promise<string> {
+    return this.signer.getAddress();
+  }
+
+  async isPaused(): Promise<boolean> {
+    return this.requireWorkflow().paused();
+  }
+
+  async setPaused(paused: boolean): Promise<string> {
+    const wf = this.requireWorkflow();
+    const tx = paused ? await wf.pause() : await wf.unpause();
+    return (await tx.wait()).hash;
+  }
+
+  async hasNotaryRole(address: string): Promise<boolean> {
+    return this.requireWorkflow().hasRole(ethers.id('NOTARY_ROLE'), address);
+  }
+
+  async setNotary(address: string, on: boolean): Promise<string> {
+    const wf = this.requireWorkflow();
+    const tx = on ? await wf.addNotary(address) : await wf.removeNotary(address);
+    return (await tx.wait()).hash;
+  }
+
+  /** Every address that holds NOTARY_ROLE now, rebuilt from the role events (the contract does not enumerate). */
+  async listNotaryWallets(fromBlock = 0): Promise<string[]> {
+    const wf = this.requireWorkflow();
+    const role = ethers.id('NOTARY_ROLE');
+    const granted = await wf.queryFilter(wf.filters.RoleGranted(role), fromBlock);
+    const revoked = await wf.queryFilter(wf.filters.RoleRevoked(role), fromBlock);
+    const events = [...granted, ...revoked].sort((a: any, b: any) => a.blockNumber - b.blockNumber || a.index - b.index);
+    const held = new Set<string>();
+    for (const e of events as any[]) {
+      const who = ethers.getAddress(String(e.args[1]));
+      if (e.fragment.name === 'RoleGranted') held.add(who);
+      else held.delete(who);
+    }
+    return [...held];
+  }
+
+  async setProfileActive(profileId: string, active: boolean): Promise<string> {
+    const tx = await this.requireWorkflow().setProfileActive(profileId, active);
+    return (await tx.wait()).hash;
+  }
+
+  /** True when the contract itself holds this request as revoked (state 4). */
+  async isRevoked(requestId: string): Promise<boolean> {
+    const r = await this.requireWorkflow().getRequest(BigInt(requestId));
+    return Number(r.state) === 4;
+  }
+
   async registerProfile(args: {
     profileId: string; name: string; hash: string; roles: { role: string; min: number; max: number }[];
     sequential: boolean; partySignatures: boolean; maxValidity: number; channels: number; sealedRecord: boolean; minNotice: number;
@@ -284,8 +343,10 @@ export class BlockchainService implements OnModuleInit {
 
   /** The chain's own clock (timestamp of the latest block): what the contract compares a notice period with */
   async now(): Promise<number> {
-    const b = await this.provider.getBlock('latest');
-    return Number(b!.timestamp);
+    // Straight to the node: provider.getBlock() is answered from ethers' 250 ms cache, so a clock that has just moved
+    // (a notice period that ended a moment ago) would still read as the old one.
+    const b = await this.provider.send('eth_getBlockByNumber', ['latest', false]);
+    return Number(BigInt(b.timestamp));
   }
 
   get anchorAvailable(): boolean {

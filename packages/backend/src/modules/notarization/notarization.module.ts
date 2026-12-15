@@ -9,6 +9,8 @@ import { CaseProfilesService } from '../cases/case-profiles.service';
 import { CertificationEntity } from '../../entities/certification.entity';
 import { CertificationService } from '../certifications/certification.service';
 import { CertificationController } from '../certifications/certification.controller';
+import { AdminController } from '../admin/admin.controller';
+import { AdminService } from '../admin/admin.service';
 import { NotarizationService } from './notarization.service';
 import { NotarizationController } from './notarization.controller';
 import { BlockchainModule } from '../blockchain/blockchain.module';
@@ -28,8 +30,8 @@ import { StorageModule } from '../storage/storage.module';
     AuthModule,
     StorageModule,
   ],
-  providers: [NotarizationService, CaseService, CaseProfilesService, AssetRegistryService, CertificationService],
-  controllers: [NotarizationController, CaseController, CertificationController],
+  providers: [NotarizationService, CaseService, CaseProfilesService, AssetRegistryService, CertificationService, AdminService],
+  controllers: [NotarizationController, CaseController, CertificationController, AdminController],
   exports: [NotarizationService, CaseService]
 })
 export class NotarizationModule {}
