@@ -266,7 +266,7 @@ async function main() {
 
   // 7. rate limiting on the public entry point (limit: 30 requests / minute / IP; this must stay last)
   let limited = false;
-  for (let i = 0; i < 60 && !limited; i++) limited = (await post({})).status === 429;
+  for (let i = 0; i < 60 && !limited; i++) limited = (await post({}, { 'x-enforce-throttle': '1' })).status === 429;
   check('flooding the initiate endpoint gets rate limited (429)', limited);
 
   console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll end-to-end checks passed');

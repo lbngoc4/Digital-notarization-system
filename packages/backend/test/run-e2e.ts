@@ -114,6 +114,7 @@ async function main() {
       ...shared,
       ...clean,
       PORT: String(apiPort),
+      THROTTLE_DISABLED: '1', // the scripts call the API much faster than the per-route limits allow
       FRONTEND_URL: 'http://localhost:3002',
       DB_DATABASE: path.join(tmp, 'notarization.db'),
       STORAGE_DIR: dirs.storage,

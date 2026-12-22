@@ -17,7 +17,11 @@ import { MIGRATIONS } from './migrations';
   imports: [
     ConfigModule.forRoot({ load: [configuration], isGlobal: true }),
     // Per-IP limits; applied per controller with ThrottlerGuard (HTTP only, never on the WebSocket gateway)
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.THROTTLE_LIMIT) || 600 }]),
+    // THROTTLE_DISABLED=1 is for the automated end-to-end run only: scripts fire requests far faster than a person.
+    // A request with the header x-enforce-throttle: 1 is still limited (the test that proves the limit works).
+    ThrottlerModule.forRoot([
+      { ttl: 60_000, limit: Number(process.env.THROTTLE_LIMIT) || 600, skipIf: (ctx) => process.env.THROTTLE_DISABLED === '1' && ctx.switchToHttp().getRequest().headers?.['x-enforce-throttle'] !== '1' },
+    ]),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
