@@ -1,5 +1,7 @@
 import {
   Injectable,
+  OnModuleInit,
+  OnModuleDestroy,
   Logger,
   NotFoundException,
   BadRequestException,
@@ -10,9 +12,9 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Like, Repository } from 'typeorm';
+import { LessThan, Like, Repository } from 'typeorm';
 import { NotarizationRequestEntity, WorkflowState } from '../../entities/notarization-request.entity';
-import { BlockchainService } from '../blockchain/blockchain.service';
+import { BlockchainService, chainErrorMessage } from '../blockchain/blockchain.service';
 import { SessionService } from '../session/session.service';
 import { PKIService, CaEnvelope, SignedPayload } from '../pki/pki.service';
 import { IdentityService } from '../identity/identity.service';
@@ -45,7 +47,7 @@ export const CERTIFICATE_NUMBER_RE = /^CC-\d{4}-\d{6}$/i;
 export const ONLINE_BLOCKED_TYPES: ReadonlySet<string> = new Set(['WILL', 'DI_CHUC', 'MARRIAGE_CERTIFICATE', 'GIAY_CHUNG_NHAN_KET_HON']);
 
 @Injectable()
-export class NotarizationService {
+export class NotarizationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(NotarizationService.name);
 
   constructor(
@@ -61,6 +63,131 @@ export class NotarizationService {
     private auth: AuthService,
     private storage: StorageService,
   ) {}
+
+  private sweepTimer?: NodeJS.Timeout;
+
+  /** Minutes an opened room may stay without both parties joining before the request is cancelled (0 = never). */
+  private get roomExpiryMinutes(): number {
+    const v = Number(this.config.get('ROOM_EXPIRY_MINUTES') ?? process.env.ROOM_EXPIRY_MINUTES ?? 15);
+    return Number.isFinite(v) && v >= 0 ? v : 15;
+  }
+
+  onModuleInit() {
+    if (this.roomExpiryMinutes <= 0) return;
+    this.sweepTimer = setInterval(() => this.expireAbandonedRequests().catch((e) => this.logger.error(`Expiry sweep failed: ${e.message}`)), 60_000);
+    this.sweepTimer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+  }
+
+  // ---- administrator: single-party requests ----------------------------------------------------
+
+  async hasRequest(id: string): Promise<boolean> {
+    return !!(await this.requestRepo.findOne({ where: { id }, select: ['id'] }));
+  }
+
+  /** Rows for the administrator, in the same shape as the multi-party cases, with whether the chain agrees on a revocation. */
+  async adminList() {
+    const all = await this.requestRepo.find({ order: { createdAt: 'DESC' } });
+    return Promise.all(
+      all.map(async (r) => {
+        const revoked = r.state === WorkflowState.REVOKED;
+        let chainRevoked: boolean | null = null;
+        if (revoked && r.onChainId && this.blockchainService.isConnected) {
+          try { chainRevoked = await this.blockchainService.isRevoked(r.onChainId); } catch { chainRevoked = null; }
+        }
+        return {
+          id: r.id,
+          kind: 'request' as const,
+          certificateNumber: r.certificateNumber ?? null,
+          profileId: r.documentType || 'Application',
+          state: r.state,
+          onChainId: r.onChainId ?? null,
+          createdAt: r.createdAt,
+          expiresAt: null,
+          rejected: false,
+          cancelledAt: revoked ? r.updatedAt : null,
+          courtRef: null,
+          chainOutOfStep: revoked && chainRevoked === false,
+        };
+      }),
+    );
+  }
+
+  /** End a request or certificate: revoked here, and on the chain when the service key may (that frees the document lock). */
+  async adminRevoke(id: string, reason: string, courtRef: string | null, admin: { id: string }) {
+    const r = await this.requestRepo.findOne({ where: { id } });
+    if (!r) throw new NotFoundException('Request not found');
+    if (r.state === WorkflowState.REVOKED) throw new ConflictException('This request is already revoked');
+    const text = (courtRef ? `Court decision ${courtRef}: ` : 'Administrative revocation: ') + reason.trim();
+    let revokedOnChain = false;
+    let onChainError: string | undefined;
+    if (!r.onChainId) onChainError = 'The request has no record on the chain';
+    else if (!this.blockchainService.isConnected) onChainError = 'The blockchain is not available';
+    else {
+      try {
+        if (!(await this.blockchainService.relayerIsAdmin())) onChainError = 'The service key does not hold the administrator role on the contract';
+        else { await this.blockchainService.revokeRequest(r.onChainId, text.slice(0, 200)); revokedOnChain = true; }
+      } catch (err: any) {
+        onChainError = chainErrorMessage(err);
+      }
+    }
+    r.state = WorkflowState.REVOKED;
+    await this.requestRepo.save(r);
+    this.logger.log(`admin ${admin.id} revoked request ${r.id}: ${text.slice(0, 200)} (on chain: ${revokedOnChain})`);
+    return { certificateNumber: r.certificateNumber ?? null, revokedOnChain, ...(onChainError ? { onChainError } : {}) };
+  }
+
+  async adminRetryChain(id: string, admin: { id: string }) {
+    const r = await this.requestRepo.findOne({ where: { id } });
+    if (!r) throw new NotFoundException('Request not found');
+    if (r.state !== WorkflowState.REVOKED) throw new ConflictException('This request has not been revoked, so there is nothing to send to the chain');
+    if (!r.onChainId) throw new ConflictException('The request has no record on the chain');
+    if (!this.blockchainService.isConnected) throw new ServiceUnavailableException('The blockchain is not available');
+    if (await this.blockchainService.isRevoked(r.onChainId)) throw new ConflictException('The chain already holds this request as revoked');
+    if (!(await this.blockchainService.relayerIsAdmin())) throw new ServiceUnavailableException('The service key does not hold the administrator role on the contract');
+    try {
+      await this.blockchainService.revokeRequest(r.onChainId, `Administrative retry for ${r.certificateNumber ?? r.id}`);
+    } catch (err: any) {
+      throw new ServiceUnavailableException(`The chain refused the revocation: ${chainErrorMessage(err)}`);
+    }
+    this.logger.log(`admin ${admin.id} re-sent revocation of request ${r.id}`);
+    return { certificateNumber: r.certificateNumber ?? null, revokedOnChain: true };
+  }
+
+  /**
+   * Cancel requests still at the first step whose room was opened more than ROOM_EXPIRY_MINUTES ago and where the
+   * citizen and the notary never both joined. The on-chain request is cancelled first (it frees the document lock);
+   * when the chain cannot do that right now the request stays as it is and is tried again on the next sweep.
+   */
+  async expireAbandonedRequests(now = Date.now()): Promise<number> {
+    const minutes = this.roomExpiryMinutes;
+    if (minutes <= 0) return 0;
+    const cutoff = new Date(now - minutes * 60_000);
+    const stale = await this.requestRepo.find({ where: { state: WorkflowState.INITIATED, createdAt: LessThan(cutoff) } });
+    let cancelled = 0;
+    for (const r of stale) {
+      try {
+        if (r.videoRoomId && (await this.sessionService.bothHaveJoined(r.videoRoomId))) continue;
+        if (r.onChainId && this.blockchainService.isConnected) {
+          if (!(await this.blockchainService.relayerIsAdmin())) {
+            this.logger.warn(`Request ${r.id} timed out but the service key cannot cancel it on-chain (not an administrator)`);
+            continue;
+          }
+          await this.blockchainService.revokeRequest(r.onChainId, `Room expired: both parties did not join within ${minutes} minutes`);
+        }
+        r.state = WorkflowState.REVOKED;
+        await this.requestRepo.save(r);
+        cancelled++;
+        this.logger.log(`Request ${r.id} cancelled: both parties did not join within ${minutes} minutes`);
+      } catch (err: any) {
+        this.logger.warn(`Could not cancel timed-out request ${r.id}: ${err.shortMessage || err.message}`);
+      }
+    }
+    return cancelled;
+  }
 
   /** Offline mode (no chain) exists only as an explicit opt-in for development; by default every step needs the chain. */
   private get allowOffline(): boolean {

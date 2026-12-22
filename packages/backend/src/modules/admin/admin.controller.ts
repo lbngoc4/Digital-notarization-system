@@ -78,7 +78,7 @@ export class AdminController {
   @Post('certificates/:id/court-revoke')
   @HttpCode(HttpStatus.OK)
   courtRevoke(@Param('id') id: string, @Body() body: CourtRevokeDto, @Req() req: any) {
-    return this.cases.courtRevoke(id, body.courtDecision, body.reason, req.admin);
+    return this.admin.courtRevoke(id, body.courtDecision, body.reason, req.admin);
   }
 
   /** The certificate was ended here but the chain still holds it as valid: tell the chain again */

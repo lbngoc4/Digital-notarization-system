@@ -17,7 +17,7 @@ import { MIGRATIONS } from './migrations';
   imports: [
     ConfigModule.forRoot({ load: [configuration], isGlobal: true }),
     // Per-IP limits; applied per controller with ThrottlerGuard (HTTP only, never on the WebSocket gateway)
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.THROTTLE_LIMIT) || 600 }]),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

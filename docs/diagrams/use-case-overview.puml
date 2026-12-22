@@ -1,0 +1,115 @@
+@startuml use-case-overview
+' Overview use case diagram: 3 primary actors, no secondary actors.
+' The contract administrator and the commune (simulated) are noted in descriptions, not drawn as actors.
+
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam usecase {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+}
+skinparam actor {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+}
+skinparam note {
+  BackgroundColor #FFF8DC
+  BorderColor #999999
+}
+
+actor "Anyone\n(not signed in)" as Anyone
+actor "Citizen" as Citizen
+actor "Notary" as Notary
+
+' A citizen can do everything anyone can
+Anyone <|-- Citizen
+
+rectangle "BNeID Digital Notarization System" {
+
+  ' ---- Citizen ----
+  usecase "Sign in with BNeID" as UC_CitLogin
+  usecase "Open a notarization case" as UC_Open
+  usecase "Join an invited case" as UC_Join
+  usecase "Prove age (ZKP)" as UC_Age
+  usecase "Verify by video" as UC_Video
+  usecase "Sign the document" as UC_Sign
+  usecase "Track the case" as UC_Track
+  usecase "Request amendment,\ncancellation or copy" as UC_Change
+
+  ' ---- Notary ----
+  usecase "Notary sign-in" as UC_NotLogin
+  usecase "Sign and issue\nthe certificate" as UC_Issue
+  usecase "Check conditions" as UC_Check
+  usecase "Refuse the case" as UC_Reject
+  usecase "Handle public notice\nand complaints" as UC_Notice
+  usecase "Certify copy or signature" as UC_Certify
+  usecase "Anchor a batch\nof certifications" as UC_Anchor
+
+  ' ---- Anyone ----
+  usecase "Verify a certificate" as UC_Verify
+  usecase "View the public notice" as UC_ViewNotice
+  usecase "File a complaint" as UC_Complain
+}
+
+' ---- Actor to use case ----
+Citizen --> UC_CitLogin
+Citizen --> UC_Open
+Citizen --> UC_Join
+Citizen --> UC_Video
+Citizen --> UC_Sign
+Citizen --> UC_Track
+Citizen --> UC_Change
+
+Notary --> UC_NotLogin
+Notary --> UC_Video
+Notary --> UC_Issue
+Notary --> UC_Reject
+Notary --> UC_Notice
+Notary --> UC_Certify
+Notary --> UC_Anchor
+
+Anyone --> UC_Verify
+Anyone --> UC_ViewNotice
+Anyone --> UC_Complain
+
+' ---- include: always required ----
+UC_Open ..> UC_Age : <<include>>
+UC_Join ..> UC_Age : <<include>>
+UC_Issue ..> UC_Check : <<include>>
+
+' ---- extend: optional, under a condition ----
+UC_Reject .up.> UC_Video : <<extend>>
+UC_Reject .up.> UC_Issue : <<extend>>
+UC_Notice .up.> UC_Issue : <<extend>>
+UC_Anchor .up.> UC_Certify : <<extend>>
+
+' ---- Notes ----
+note right of UC_Open
+  Applies to: power of attorney,
+  real-estate sale, will, inheritance
+  division (one framework, different
+  rule sets).
+end note
+
+note right of UC_Notice
+  Inheritance division only (15-day
+  public notice). The commune confirms
+  the notice: simulated, not drawn
+  as an actor.
+end note
+
+note bottom of UC_Check
+  All parties signed, notary statements
+  recorded, notice period over, asset
+  registry checked (depends on the
+  transaction type).
+end note
+
+note bottom of UC_Change
+  An amendment or cancellation is a new
+  case linked to the original; everyone
+  who signed must take part.
+end note
+
+@enduml

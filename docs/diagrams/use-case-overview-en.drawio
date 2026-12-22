@@ -1,0 +1,139 @@
+<mxfile host="app.diagrams.net">
+  <diagram name="Use case overview" id="uc1">
+    <mxGraphModel dx="2615" dy="856" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="sys" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#444444;verticalAlign=top;fontStyle=1;" value="Parallel-Support Digital Notarization System (PSS)" vertex="1">
+          <mxGeometry height="680" width="1000" x="20" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="Guest" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;" value="Anyone (Guest)" vertex="1">
+          <mxGeometry height="80" width="40" x="-490" y="440" as="geometry" />
+        </mxCell>
+        <mxCell id="Citizen" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;" value="Citizen" vertex="1">
+          <mxGeometry height="80" width="40" x="-230" y="440" as="geometry" />
+        </mxCell>
+        <mxCell id="Notary" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;" value="Notary" vertex="1">
+          <mxGeometry height="80" width="40" x="1360" y="560" as="geometry" />
+        </mxCell>
+        <mxCell id="Admin" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;" value="Administrator (Admin)" vertex="1">
+          <mxGeometry height="80" width="40" x="1580" y="560" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Verify" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Look up &amp; verify certificate" vertex="1">
+          <mxGeometry height="60" width="200" x="60" y="220" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Notice" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="View public notice &amp; file complaint" vertex="1">
+          <mxGeometry height="60" width="200" x="60" y="320" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Case" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Open / join case" vertex="1">
+          <mxGeometry height="60" width="200" x="320" y="220" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Sign" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Verification session &amp; digital signing" vertex="1">
+          <mxGeometry height="60" width="200" x="320" y="320" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Track" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Track case &amp; request copy" vertex="1">
+          <mxGeometry height="60" width="200" x="320" y="420" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Change" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Request amendment / cancellation" vertex="1">
+          <mxGeometry height="60" width="200" x="320" y="520" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_AuthCitizen" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Authenticate identity (BNeID, DID, ZKP)" vertex="1">
+          <mxGeometry height="60" width="200" x="320" y="720" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Issue" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Sign off &amp; issue certificate" vertex="1">
+          <mxGeometry height="60" width="200" x="600" y="220" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Reject" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Reject case" vertex="1">
+          <mxGeometry height="60" width="200" x="600" y="320" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Complaint" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Handle complaint" vertex="1">
+          <mxGeometry height="60" width="200" x="600" y="420" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Certify" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Certify copy / signature &amp; anchor Merkle batch" vertex="1">
+          <mxGeometry height="60" width="200" x="600" y="520" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Check" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Verify session &amp; check registry" vertex="1">
+          <mxGeometry height="60" width="200" x="600" y="720" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Manage" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Manage system" vertex="1">
+          <mxGeometry height="60" width="200" x="820" y="220" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Revoke" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Revoke certificate" vertex="1">
+          <mxGeometry height="60" width="200" x="820" y="320" as="geometry" />
+        </mxCell>
+        <mxCell id="UC_Login" parent="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#444444;" value="Sign in (Notary / Admin)" vertex="1">
+          <mxGeometry height="60" width="200" x="720" y="800" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="Citizen" style="endArrow=block;endFill=0;html=1;rounded=0;" target="Guest" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="Guest" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Verify" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="Guest" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Notice" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="Citizen" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Case" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" edge="1" parent="1" source="Citizen" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Sign" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" edge="1" parent="1" source="Citizen" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Track" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" edge="1" parent="1" source="Citizen" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Change" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="Notary" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Issue" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e9" edge="1" parent="1" source="Notary" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Reject" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="Notary" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Complaint" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e11" edge="1" parent="1" source="Notary" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Certify" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" edge="1" parent="1" source="Admin" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Manage" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e13" edge="1" parent="1" source="Admin" style="endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Revoke" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e14" edge="1" parent="1" source="UC_Change" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Case" value="&lt;&lt;include&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e15" edge="1" parent="1" source="UC_Case" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_AuthCitizen" value="&lt;&lt;include&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e16" edge="1" parent="1" source="UC_Sign" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_AuthCitizen" value="&lt;&lt;include&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e17" edge="1" parent="1" source="UC_Issue" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Check" value="&lt;&lt;include&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e18" edge="1" parent="1" source="UC_Check" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Login" value="&lt;&lt;include&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e19" edge="1" parent="1" source="UC_Certify" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Login" value="&lt;&lt;include&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e20" edge="1" parent="1" source="UC_Manage" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Login" value="&lt;&lt;include&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e21" edge="1" parent="1" source="UC_Revoke" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Login" value="&lt;&lt;include&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e22" edge="1" parent="1" source="UC_Reject" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Check" value="&lt;&lt;extend&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e23" edge="1" parent="1" source="UC_Complaint" style="dashed=1;endArrow=open;endFill=0;html=1;rounded=0;" target="UC_Issue" value="&lt;&lt;extend&gt;&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -91,6 +91,7 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
     const legacy = await this.requestRepo.findOne({ where: { videoRoomId: roomId } });
     const seat = legacy ? null : await this.partyRepo.findOne({ where: { videoRoomId: roomId } });
     if (!legacy && !seat) return this.reject(client, 'No notarization request is linked to this room');
+    if (legacy && legacy.state === 'REVOKED') return this.reject(client, 'This room was cancelled');
     const request = legacy
       ? { id: legacy.id, citizenDid: legacy.citizenDid, citizenAddress: legacy.citizenAddress }
       : { id: seat!.caseId, citizenDid: seat!.did, citizenAddress: seat!.address };

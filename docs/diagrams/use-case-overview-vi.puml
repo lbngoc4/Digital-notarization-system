@@ -1,0 +1,83 @@
+@startuml use-case-overview-vi
+top to bottom direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle awesome
+skinparam nodesep 20
+skinparam ranksep 30
+skinparam defaultTextAlignment center
+
+' Hàng trên cùng: 4 actor. Mỗi actor có một cột use case bên dưới.
+actor "Người bất kỳ\n(Guest)" as Guest
+actor "Người dân\n(Citizen)" as Citizen
+actor "Công chứng viên\n(Notary)" as Notary
+actor "Quản trị viên\n(Admin)" as Admin
+
+Guest <|-right- Citizen
+
+rectangle "Hệ thống Công chứng Số Hỗ trợ Song hành (PSS)" {
+
+  ' Cột Guest
+  usecase "UC01: Tra cứu &\nxác minh chứng thư" as UC_Verify
+  usecase "UC02: Xem niêm yết &\ngửi khiếu nại" as UC_Notice
+
+  ' Cột Citizen
+  usecase "UC04: Mở / tham gia hồ sơ" as UC_Case
+  usecase "UC05: Phiên xác thực & ký số" as UC_Sign
+  usecase "UC06: Theo dõi hồ sơ &\nxin bản sao" as UC_Track
+  usecase "UC07: Yêu cầu sửa đổi / hủy" as UC_Change
+  usecase "UC03: Xác thực định danh\n(BNeID, DID, ZKP)" as UC_AuthCitizen
+
+  ' Cột Notary
+  usecase "UC10: Ký duyệt &\ncấp chứng thư" as UC_Issue
+  usecase "UC11: Từ chối hồ sơ" as UC_Reject
+  usecase "UC12: Xử lý khiếu nại" as UC_Complaint
+  usecase "UC13: Chứng thực bản sao / chữ ký\n& neo lô Merkle" as UC_Certify
+  usecase "UC09: Xác thực phiên &\nđối soát sổ" as UC_Check
+
+  ' Cột Admin
+  usecase "UC15: Quản lý hệ thống" as UC_Manage
+  usecase "UC16: Thu hồi chứng thư" as UC_Revoke
+
+  ' Dùng chung Notary + Admin
+  usecase "UC08: Đăng nhập\n(Công chứng viên / Quản trị)" as UC_Login
+}
+
+' --- Actor - use case ---
+Guest --> UC_Verify
+Guest --> UC_Notice
+Citizen --> UC_Case
+Citizen --> UC_Sign
+Citizen --> UC_Track
+Citizen --> UC_Change
+Notary --> UC_Issue
+Notary --> UC_Reject
+Notary --> UC_Complaint
+Notary --> UC_Certify
+Admin --> UC_Manage
+Admin --> UC_Revoke
+
+' --- Xếp dọc từng cột ---
+UC_Verify -[hidden]down- UC_Notice
+UC_Case -[hidden]down- UC_Sign
+UC_Sign -[hidden]down- UC_Track
+UC_Track -[hidden]down- UC_Change
+UC_Issue -[hidden]down- UC_Reject
+UC_Reject -[hidden]down- UC_Complaint
+UC_Complaint -[hidden]down- UC_Certify
+UC_Manage -[hidden]down- UC_Revoke
+
+' --- include ---
+UC_Change ..> UC_Case : <<include>>
+UC_Case ..> UC_AuthCitizen : <<include>>
+UC_Sign ..> UC_AuthCitizen : <<include>>
+UC_Issue ..> UC_Check : <<include>>
+UC_Check ..> UC_Login : <<include>>
+UC_Certify ..> UC_Login : <<include>>
+UC_Manage ..> UC_Login : <<include>>
+UC_Revoke ..> UC_Login : <<include>>
+
+' --- extend ---
+UC_Reject ..> UC_Check : <<extend>>
+UC_Complaint ..> UC_Issue : <<extend>>
+@enduml

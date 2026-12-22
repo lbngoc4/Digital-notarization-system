@@ -37,6 +37,8 @@ export function useRoomRequest(roomId: string, intervalMs = 2000) {
       if (err?.response?.status === 404) {
         setNotFound(true);
         setUnreachable(false);
+      } else if (err?.response?.status === 429) {
+        // Rate limited: transient, keep the last data and retry on the next poll
       } else {
         setUnreachable(true);
       }

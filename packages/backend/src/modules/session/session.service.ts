@@ -124,6 +124,14 @@ export class SessionService {
     });
   }
 
+  /** True once both roles have connected to this room at least once (not necessarily at the same time). */
+  async bothHaveJoined(roomId: string): Promise<boolean> {
+    const s = await this.sessionRepo.findOne({ where: { roomId } });
+    if (!s?.presenceJson) return false;
+    const presence: Interval[] = JSON.parse(s.presenceJson);
+    return presence.some((i) => i.role === 'citizen') && presence.some((i) => i.role === 'notary');
+  }
+
   async recordLeave(roomId: string, role: Role) {
     await this.withLock(roomId, async () => {
       const s = await this.sessionRepo.findOne({ where: { roomId } });

@@ -19,6 +19,7 @@ export function ZKPProofGenerator({ holderAddress, onProofGenerated }: ZKPProofG
   const [status, setStatus] = useState<'idle' | 'working' | 'success' | 'error'>('idle');
   const [stage, setStage] = useState<'loading' | 'proving'>('loading');
   const [errorMsg, setErrorMsg] = useState('');
+  const [detail, setDetail] = useState('');
 
   const handleGenerate = async () => {
     if (!zkAttestation?.didHash || !holderDid) {
@@ -29,6 +30,7 @@ export function ZKPProofGenerator({ holderAddress, onProofGenerated }: ZKPProofG
 
     setStatus('working');
     setErrorMsg('');
+    setDetail('');
 
     try {
       const proofResult = await generateAgeProof({
@@ -41,6 +43,7 @@ export function ZKPProofGenerator({ holderAddress, onProofGenerated }: ZKPProofG
       onProofGenerated(proofResult);
     } catch (error: any) {
       console.error(error);
+      setDetail(String(error?.message || error).slice(0, 300));
       setStatus('error');
       setErrorMsg(
         /minimum age/i.test(error?.message || '')
@@ -88,6 +91,7 @@ export function ZKPProofGenerator({ holderAddress, onProofGenerated }: ZKPProofG
           <div>
             <p className="font-semibold">Could not confirm</p>
             <p className="text-sm mt-1">{errorMsg}</p>
+            {detail && <p className="text-xs mt-2 font-mono break-all opacity-80">Technical detail: {detail}</p>}
             <button onClick={() => setStatus('idle')} className="mt-3 text-sm underline font-medium">Try again</button>
           </div>
         </div>

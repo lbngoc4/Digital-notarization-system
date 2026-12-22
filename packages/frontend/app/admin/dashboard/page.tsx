@@ -251,7 +251,7 @@ function CertificatesTab({ setNote }: TabProps) {
               {rows.map((c) => (
                 <tr key={c.id} className="border-t border-border-default">
                   <td className="py-2 font-mono text-xs">{c.certificateNumber ?? <span className="text-text-secondary">not issued ({c.id.slice(0, 8)})</span>}</td>
-                  <td>{c.profileId}</td>
+                  <td>{c.profileId}{c.kind === 'request' && <span className="block text-xs text-text-secondary">Single request</span>}</td>
                   <td>
                     {c.cancelledAt
                       ? <span className="status-badge revoked">Revoked{c.courtRef ? ' (court)' : ''}</span>
@@ -264,6 +264,10 @@ function CertificatesTab({ setNote }: TabProps) {
                       <button disabled={busy} className="btn-secondary text-xs" onClick={() => setDialog({ cert: c, mode: 'reason' })}>Revoke…</button>
                       <button disabled={busy} className="btn-secondary text-xs" onClick={() => setDialog({ cert: c, mode: 'court' })}>Court decision…</button>
                     </>)}
+                    {/* A single-party request that is still open can be cancelled by the administrator too */}
+                    {c.kind === 'request' && !inForce(c) && !c.cancelledAt && (
+                      <button disabled={busy} className="btn-secondary text-xs" onClick={() => setDialog({ cert: c, mode: 'reason' })}>Cancel…</button>
+                    )}
                     {c.chainOutOfStep && <button disabled={busy} className="btn-primary text-xs" onClick={() => retry(c)}>Tell the chain again</button>}
                   </td>
                 </tr>
@@ -276,8 +280,8 @@ function CertificatesTab({ setNote }: TabProps) {
       {dialog && (
         <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
           <div className="glass-card rounded-xl p-6 w-full max-w-lg space-y-3 bg-primary-card">
-            <h2 className="font-bold text-lg">{dialog.mode === 'court' ? 'Revoke on a court decision' : 'Revoke the certificate'} {dialog.cert.certificateNumber}</h2>
-            <p className="text-sm text-text-secondary">The certificate stops being valid for everyone who checks it. This cannot be undone.</p>
+            <h2 className="font-bold text-lg">{dialog.mode === 'court' ? 'Revoke on a court decision' : 'Revoke the certificate'} {dialog.cert.certificateNumber ?? ''}</h2>
+            <p className="text-sm text-text-secondary">The request or certificate stops being valid for everyone who checks it. This cannot be undone.</p>
             {dialog.mode === 'court' && (
               <input className="input w-full" maxLength={300} placeholder="Court decision (number, court, date)" value={court} onChange={(e) => setCourt(e.target.value)} />
             )}

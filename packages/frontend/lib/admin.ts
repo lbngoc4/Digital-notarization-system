@@ -53,7 +53,7 @@ export interface AdminOverview {
 export interface AdminNotary { wallet: string; name: string | null; username: string | null; did: string | null; caProvider: string | null; canSignIn: boolean; onChainRole: boolean }
 export interface AdminProfile { id: string; version: number; name: string; registered: boolean; active: boolean | null }
 export interface AdminCertificate {
-  id: string; certificateNumber: string | null; profileId: string; state: string; onChainId: string | null; createdAt: string;
+  id: string; kind?: 'case' | 'request'; certificateNumber: string | null; profileId: string; state: string; onChainId: string | null; createdAt: string;
   expiresAt: string | null; rejected: boolean; cancelledAt: string | null; courtRef: string | null; chainOutOfStep: boolean;
 }
 export interface RevokeResult { certificateNumber: string | null; revokedOnChain: boolean; onChainError?: string }

@@ -7,12 +7,14 @@ interface DocumentUploaderProps {
   onUploadSuccess: (data: { file: File; docHash: string; documentType: string }) => void;
 }
 
+// Single-party papers only. Anything with several parties (power of attorney, sale, will, inheritance) uses the
+// multi-party flow. Codes match the signature-certification list on the backend.
 // code = what is stored and sent to the server; label = what the citizen sees
 const DOC_TYPES = [
-  { code: 'PROPERTY_DEED', label: 'Property deed' },
-  { code: 'POWER_OF_ATTORNEY', label: 'Power of attorney' },
-  { code: 'BUSINESS_CONTRACT', label: 'Business contract' },
-  { code: 'OTHER', label: 'Other' },
+  { code: 'DECLARATION', label: 'Declaration' },
+  { code: 'COMMITMENT', label: 'Commitment letter' },
+  { code: 'APPLICATION', label: 'Application' },
+  { code: 'PERSONAL_PAPER', label: 'Personal paper' },
 ];
 
 const MAX_SIZE = 10 * 1024 * 1024; // 10 MB

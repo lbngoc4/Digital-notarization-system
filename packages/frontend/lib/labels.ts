@@ -7,6 +7,10 @@ const DOC_TYPES: Record<string, string> = {
   BUSINESS_CONTRACT: 'Business contract',
   MARRIAGE_CERTIFICATE: 'Marriage certificate',
   OTHER: 'Other',
+  DECLARATION: 'Declaration',
+  COMMITMENT: 'Commitment letter',
+  APPLICATION: 'Application',
+  PERSONAL_PAPER: 'Personal paper',
   // Values saved by earlier builds of the UI
   GIAY_TO_NHA_DAT: 'Property deed',
   DI_CHUC: 'Will',

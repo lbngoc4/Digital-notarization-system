@@ -1,0 +1,78 @@
+@startuml use-case-overview-en
+top to bottom direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle awesome
+skinparam nodesep 20
+skinparam ranksep 30
+skinparam defaultTextAlignment center
+
+actor "Anyone\n(Guest)" as Guest
+actor "Citizen" as Citizen
+actor "Notary" as Notary
+actor "Administrator\n(Admin)" as Admin
+
+Guest <|-right- Citizen
+
+rectangle "Parallel-Support Digital Notarization System (PSS)" {
+
+  ' Guest column
+  usecase "Look up &\nverify certificate" as UC_Verify
+  usecase "View public notice &\nfile complaint" as UC_Notice
+
+  ' Citizen column
+  usecase "Open / join case" as UC_Case
+  usecase "Verification session\n& digital signing" as UC_Sign
+  usecase "Track case &\nrequest copy" as UC_Track
+  usecase "Request amendment /\ncancellation" as UC_Change
+  usecase "Authenticate identity\n(BNeID, DID, ZKP)" as UC_AuthCitizen
+
+  ' Notary column
+  usecase "Sign off &\nissue certificate" as UC_Issue
+  usecase "Reject case" as UC_Reject
+  usecase "Handle complaint" as UC_Complaint
+  usecase "Certify copy / signature\n& anchor Merkle batch" as UC_Certify
+  usecase "Verify session &\ncheck registry" as UC_Check
+
+  ' Admin column
+  usecase "Manage system" as UC_Manage
+  usecase "Revoke certificate" as UC_Revoke
+
+  ' Shared by Notary and Admin
+  usecase "Sign in\n(Notary / Admin)" as UC_Login
+}
+
+Guest --> UC_Verify
+Guest --> UC_Notice
+Citizen --> UC_Case
+Citizen --> UC_Sign
+Citizen --> UC_Track
+Citizen --> UC_Change
+Notary --> UC_Issue
+Notary --> UC_Reject
+Notary --> UC_Complaint
+Notary --> UC_Certify
+Admin --> UC_Manage
+Admin --> UC_Revoke
+
+UC_Verify -[hidden]down- UC_Notice
+UC_Case -[hidden]down- UC_Sign
+UC_Sign -[hidden]down- UC_Track
+UC_Track -[hidden]down- UC_Change
+UC_Issue -[hidden]down- UC_Reject
+UC_Reject -[hidden]down- UC_Complaint
+UC_Complaint -[hidden]down- UC_Certify
+UC_Manage -[hidden]down- UC_Revoke
+
+UC_Change ..> UC_Case : <<include>>
+UC_Case ..> UC_AuthCitizen : <<include>>
+UC_Sign ..> UC_AuthCitizen : <<include>>
+UC_Issue ..> UC_Check : <<include>>
+UC_Check ..> UC_Login : <<include>>
+UC_Certify ..> UC_Login : <<include>>
+UC_Manage ..> UC_Login : <<include>>
+UC_Revoke ..> UC_Login : <<include>>
+
+UC_Reject ..> UC_Check : <<extend>>
+UC_Complaint ..> UC_Issue : <<extend>>
+@enduml

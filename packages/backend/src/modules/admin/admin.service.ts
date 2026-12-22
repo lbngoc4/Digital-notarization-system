@@ -6,6 +6,7 @@ import { getNotaryAccounts } from '../auth/notary-accounts';
 import { CASE_PROFILES, profileKey } from '../cases/case-profile';
 import { CaseProfilesService } from '../cases/case-profiles.service';
 import { CaseService } from '../cases/case.service';
+import { NotarizationService } from '../notarization/notarization.service';
 
 /**
  * What the administrator does to the system. Everything here is a transaction sent by the service key, which must
@@ -20,6 +21,7 @@ export class AdminService {
     private readonly cases: CaseService,
     private readonly profiles: CaseProfilesService,
     private readonly config: ConfigService,
+    private readonly requests: NotarizationService,
   ) {}
 
   private async requireAdminKey() {
@@ -39,7 +41,7 @@ export class AdminService {
   }
 
   async overview() {
-    const rows = await this.cases.adminList();
+    const rows = [...(await this.cases.adminList()), ...(await this.requests.adminList())];
     const connected = this.chain.isConnected;
     return {
       chain: {
@@ -136,16 +138,24 @@ export class AdminService {
 
   // ---- certificates -------------------------------------------------------------------------------
 
-  certificates() {
-    return this.cases.adminList();
+  /** Multi-party cases and single-party requests together, newest first */
+  async certificates() {
+    const [cases, requests] = await Promise.all([this.cases.adminList(), this.requests.adminList()]);
+    return [...cases.map((c) => ({ ...c, kind: 'case' as const })), ...requests].sort(
+      (a, b) => new Date(b.createdAt as any).getTime() - new Date(a.createdAt as any).getTime(),
+    );
   }
 
   revoke(id: string, reason: string, admin: { id: string }) {
     if (!reason?.trim()) throw new BadRequestException('Say why');
-    return this.cases.adminRevoke(id, reason, admin);
+    return this.requests.hasRequest(id).then((isRequest) => (isRequest ? this.requests.adminRevoke(id, reason, null, admin) : this.cases.adminRevoke(id, reason, admin)));
+  }
+
+  courtRevoke(id: string, courtDecision: string, reason: string, admin: { id: string }) {
+    return this.requests.hasRequest(id).then((isRequest) => (isRequest ? this.requests.adminRevoke(id, reason, courtDecision.trim(), admin) : this.cases.courtRevoke(id, courtDecision, reason, admin)));
   }
 
   retryChain(id: string, admin: { id: string }) {
-    return this.cases.retryChainRevoke(id, admin);
+    return this.requests.hasRequest(id).then((isRequest) => (isRequest ? this.requests.adminRetryChain(id, admin) : this.cases.retryChainRevoke(id, admin)));
   }
 }

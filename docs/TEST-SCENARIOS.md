@@ -1,210 +1,291 @@
-# Kịch bản kiểm thử thủ công theo từng case
+# Hướng dẫn test từng bước
 
-Dùng để bạn tự chạy trên giao diện và thấy từng trường hợp **dương** (qua) lẫn **âm** (bị chặn). Phần tự động tương ứng nằm ở các kịch bản `packages/backend/test/e2e-*.ts` (ghi ở cuối mỗi case). Giao diện mới **chưa được thử trên trình duyệt thật** khi viết tài liệu này, nên nếu tên nút hay bước khác ghi chú ở đây, hãy báo để sửa.
+Làm theo thứ tự. Mỗi case có **luồng chuẩn** (phải qua được) rồi mới đến vài **thử lỗi** (phải bị chặn). Giao diện chưa được tôi thử hết trên trình duyệt thật, nếu tên nút khác thì báo lại.
 
-## 0. Chuẩn bị (một lần)
+---
 
-### 0.1 Chạy dịch vụ
+## Phần 0. Chuẩn bị (làm một lần)
 
-```
-npm run zkp:compile          # một lần
-npm run contracts:compile    # một lần
-npx hardhat node             # cửa sổ 1, trong packages/smart-contracts
-npm run contracts:deploy     # cửa sổ 2 (phải deploy lại: có hợp đồng CertificationAnchor mới)
-npm run dev                  # cửa sổ 3: issuer 3001, backend 3000, giao diện 3002
-npm run demo:setup --workspace=packages/backend    # nạp sổ tài sản giả lập và in bảng người/ví
-```
+### 0.1 Chạy hệ thống
 
-Nếu đã có `notarization.db` từ phiên bản cũ thì xóa đi một lần (README mục "Database").
+Mở 3 cửa sổ terminal tại thư mục gốc dự án:
 
-### 0.2 Người và ví
+| Cửa sổ | Lệnh |
+|---|---|
+| 1 | `cd packages/smart-contracts` rồi `npx hardhat node` |
+| 2 | `npm run contracts:deploy` (chạy lại mỗi khi khởi động lại node ở cửa sổ 1) |
+| 3 | `npm run dev` |
 
-`demo:setup` in ra bảng này (địa chỉ và khóa riêng lấy từ mnemonic công khai của Hardhat, **chỉ dùng cho thử nghiệm**):
+Khi cả 3 đã chạy, mở thêm một cửa sổ nữa chạy: `npm run demo:setup --workspace=packages/backend`. Lệnh này nạp sổ tài sản giả lập và in ra địa chỉ ví và khóa riêng của từng người.
 
-| Người | Số CCCD | Tài khoản Hardhat |
+### 0.2 Ba "người" và ba cửa sổ trình duyệt
+
+Mỗi người dùng **một cửa sổ riêng** (cửa sổ ẩn danh hoặc Chrome profile khác nhau), vì đăng nhập lưu trong trình duyệt.
+
+| Ký hiệu | Ai | Đăng nhập | Ví |
+|---|---|---|---|
+| **A** | An | `/citizen/login`, CCCD `001085012345`, OTP `123456` | **Demo wallet** (nút "Use demo wallet", không cần MetaMask) |
+| **B** | Binh | CCCD `079090023456`, OTP `123456` | **MetaMask**, nhập khóa riêng tài khoản #4 (khóa in ra ở `demo:setup`), địa chỉ `0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65` |
+| **C** | Cuong (chỉ cần ở di sản) | CCCD `031080034567`, OTP `123456` | **MetaMask**, tài khoản #5, địa chỉ `0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc` |
+| **N** | Công chứng viên | `/notary/login`, `notary1` / `notary123` | không cần |
+
+Cách nhập khóa vào MetaMask: MetaMask → biểu tượng tài khoản → Add account → Import account → dán khóa riêng. Thêm mạng `http://127.0.0.1:8545`, Chain ID `31337` nếu chưa có.
+
+Camera: cửa sổ A, B, C và N đều cần cho phép camera và micro. Nếu không có camera thật, mở Chrome với cờ `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`.
+
+### 0.3 Tệp để tải lên
+
+- Ủy quyền, di chúc: tệp nào cũng được (PDF hoặc Word).
+- Mua bán, phân chia di sản: **PDF từ 2 trang trở lên** (ký từng trang).
+
+Mỗi lần test mới cần một tệp **khác nội dung** (cùng tệp sẽ bị báo "đã công chứng"). Cách nhanh: mở tệp, đổi một chữ, lưu.
+
+---
+
+## Phần 1. Quy trình chung cho mọi hồ sơ nhiều bên ("quy trình M")
+
+Mỗi case dưới đây sẽ nói "làm quy trình M, với form điền như sau". Đây là các bước M.
+
+**Cửa sổ A (An, bên mở hồ sơ)**
+
+1. Đăng nhập An. Ở trang ví, bấm nút dưới **"Notarization with several parties (power of attorney)"**. Bạn vào `/citizen/case/new`.
+2. Điền form theo từng case (ô "Type of transaction", tệp, ví các bên khác, kênh, hạn). Bấm **Continue**.
+3. Bấm **Use demo wallet**, rồi **Confirm my age** (đợi vài giây dựng proof; thấy "over 18").
+4. Bấm **Sign and open the case**. Bạn sang trang hồ sơ, thấy đường dẫn lời mời (khung "Send this link…") và danh sách các bên ghi "waiting to join".
+5. Bấm **Copy** để chép đường dẫn lời mời. Để cửa sổ A mở ở trang này (sau này nó hiện video).
+
+**Cửa sổ B (Binh, bên được mời)**
+
+6. Đăng nhập Binh. Dán đường dẫn lời mời vào thanh địa chỉ.
+7. Bấm **Connect MetaMask**, chọn tài khoản #4.
+8. Bấm **Sign and take my seat** (dựng proof, vài giây). Bạn sang trang hồ sơ; danh sách bên hiện Binh "joined".
+
+(Nếu có Cuong thì cửa sổ C làm y như B với tài khoản #5.)
+
+**Cửa sổ N (công chứng viên)**
+
+9. Đăng nhập `notary1`. Ở `/notary/dashboard`, khung **"Cases with several parties"**, bấm **Open** ở hồ sơ vừa tạo.
+10. Chờ tất cả các bên hiện "JOINED". Với từng bên: bấm **Open video room**, nói chuyện khoảng 15–20 giây (cả hai phía phải đang mở trang hồ sơ và đã cho phép camera), rồi **Leave this room**.
+11. Bấm **Seal the verification of all parties**. Trạng thái hồ sơ chuyển sang bước ký.
+
+**Cửa sổ A, rồi B (và C): ký**
+
+12. Trên trang hồ sơ của mình, mục **Sign the document**:
+    - **Take or choose a photo**: chọn một ảnh JPEG hoặc PNG bất kỳ (dưới 3 MB).
+    - Nếu có danh sách trang: tick từng trang.
+    - **Sign with my wallet**. Với MetaMask bấm Sign ở cửa sổ popup (hai lần nếu có ký từng trang). Với demo wallet thì tự ký.
+    - Nếu giao dịch ký nối tiếp (ủy quyền, di chúc), người đứng trước ký xong thì người sau mới ký được.
+    - Nếu thấy "Connect the wallet you joined with", bấm **Connect MetaMask** hoặc **Use demo wallet** cho đúng ví.
+
+**Cửa sổ N: ký và cấp**
+
+13. Khi tất cả đã ký, bấm **Sign as notary (with the office seal and a time-stamp)**, rồi **Issue the certificate**. Hiện số chứng nhận `CC-<năm>-<số>`.
+
+**Kiểm tra**
+
+14. Ở cửa sổ A bấm **Verify the certificate** (hoặc vào `/verify`, dán số chứng nhận). Phải thấy trạng thái hợp lệ.
+
+---
+
+## Phần 2. Ủy quyền
+
+**Luồng chuẩn**
+
+1. Làm quy trình M với form:
+   - Type of transaction: **POA**
+   - Tệp: bất kỳ
+   - Ô "Bên được ủy quyền: wallet address": dán `0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65` (ví Binh)
+   - How the notarization is conducted: để nguyên **Remote (video)**
+   - Valid for: **No end date**
+2. Ở bước ký (M12): **An ký trước**, rồi mới đến Binh.
+3. Kết quả đúng: chứng nhận được cấp, `/verify` báo hợp lệ.
+
+**Thử lỗi** (mỗi cái bắt đầu từ một hồ sơ mới, dừng ở bước nêu ra)
+
+| Làm gì | Phải thấy |
+|---|---|
+| Ở M12, để **Binh ký trước** An | Báo "It is not your turn yet" |
+| Chỉ An ký rồi sang cửa sổ N | Nút "Sign as notary" bị mờ |
+| Ở form, dán ví **của An** (`0xf39F…2266`) vào ô bên được ủy quyền, rồi nối ví demo | Không cho mở hồ sơ (nút mờ hoặc báo lỗi): mỗi bên phải một ví khác nhau |
+| Mở hồ sơ lần nữa **với đúng tệp đã công chứng** | Lỗi: tài liệu đã có công chứng hiệu lực |
+| Ở cửa sổ N bấm **Refuse this case…**, nhập lý do ≥ 10 ký tự | Hồ sơ bị từ chối, A và B thấy lý do |
+| Đăng nhập **Bao** (CCCD `001012067890`), thử "Confirm my age" | Báo chưa đủ 18 tuổi |
+
+---
+
+## Phần 3. Mua bán bất động sản
+
+**Luồng chuẩn**
+
+1. Làm quy trình M với form:
+   - Type of transaction: **REAL_ESTATE_SALE**
+   - Tệp: **PDF từ 2 trang trở lên**
+   - Số thửa: **BD100001** (sổ ghi chủ sở hữu là An)
+   - Bên mua: ví Binh `0x15d3…6A65`
+   - Kênh: **In person** hoặc **Electronic, at the office** (không có Remote)
+2. Ở bước ký (M12): mỗi bên tick **tất cả các trang**, rồi ký (hai lần ký). Hai bên ký thứ tự nào cũng được.
+3. Ở cửa sổ N trước khi ký, mở mục tra sổ: phải thấy tài sản **CLEAR** và chủ sở hữu khớp.
+4. Kết quả đúng: chứng nhận được cấp.
+
+**Thử lỗi**
+
+| Làm gì | Phải thấy |
+|---|---|
+| Số thửa **BD200001** | Bị từ chối: tài sản bị ngăn chặn |
+| Số thửa **BD200002** | Bị từ chối: đang thế chấp |
+| Số thửa **BD999999** | Bị từ chối: không có trong sổ |
+| Số thửa **BD100001** nhưng bên bán là người khác (đổi vai: để Binh mở hồ sơ qua cửa sổ B) | Bị từ chối: người bán không phải chủ sở hữu |
+| Sau khi luồng chuẩn đã cấp: mở lại **BD100001** với tệp khác | Lỗi: tài sản đang bị khóa |
+| Số thửa **BD100002** (chủ: An và Binh) nhưng chỉ có An ở bên bán | Công chứng viên không niêm phong được (thiếu đồng sở hữu) |
+
+---
+
+## Phần 4. Di chúc
+
+**Luồng chuẩn (một người, không nhân chứng)**
+
+1. Làm quy trình M, **bỏ qua cửa sổ B** (không có bên nào khác), với form:
+   - Type of transaction: **WILL**
+   - Tệp: bất kỳ
+   - Kênh: **In person**
+   - Không tick "A witness is needed", không tick urgent
+2. Ở cửa sổ N, sau khi hồ sơ ở bước ký, tìm khung **"Your statements before sealing"**: bấm **Confirm** cho **cả hai** nhận định (năng lực, tự nguyện).
+3. An ký (có ảnh). N bấm "Sign as notary…" rồi "Issue the certificate".
+4. Kiểm tra `/verify` với số chứng nhận: chỉ thấy "đã công chứng". Phải **không** hiện loại giao dịch, tên người, tài liệu.
+
+**Thử lỗi**
+
+| Làm gì | Phải thấy |
+|---|---|
+| Ở form, mở danh sách kênh | Chỉ có "In person" và "Electronic, at the office", **không có Remote** |
+| Ở N, chưa bấm Confirm cả hai nhận định, thử "Sign as notary" | Nút bị mờ |
+| Ở N, bấm **Not satisfied…** cho "tự nguyện", nhập lý do ≥ 10 ký tự, bấm "Refuse the case and record this" | Hồ sơ bị từ chối, An thấy lý do |
+| Tick "A witness is needed" nhưng không mời ai | Báo lỗi: cần người làm chứng |
+| Tick "A witness is needed" và mời Binh | Binh phải vào chỗ ngồi, chụp ảnh và ký sau An |
+| Tick urgent | Chứng nhận có hiệu lực 90 ngày (`/verify` hiện ngày hết hạn) |
+
+---
+
+## Phần 5. Phân chia di sản (làm sau cùng)
+
+Case này có niêm yết **15 ngày**. Để không phải chờ, ta đẩy đồng hồ của chuỗi ở bước 7. **Làm case này cuối cùng**: sau khi đẩy đồng hồ, video của hồ sơ mới có thể bị lỗi thời gian; muốn làm lại các case khác thì tắt node ở cửa sổ 1, chạy lại và deploy lại.
+
+**Luồng chuẩn**
+
+1. Làm bước M1–M5 ở cửa sổ A với form:
+   - Type of transaction: **INHERITANCE_DIVISION**
+   - Tệp: **PDF từ 2 trang trở lên**
+   - Số giấy chứng tử: **CT100001** (sổ ghi người thừa kế: An, Binh, Cuong)
+   - Hai ô người thừa kế còn lại: ví Binh `0x15d3…6A65` và ví Cuong `0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc`
+2. Cửa sổ B và C: bước M6–M8 (mỗi người một cửa sổ).
+3. Cửa sổ N: M9–M11 (mở phòng video của cả ba người, rồi "Seal the verification of all parties").
+4. **UBND xác nhận niêm yết**: mở `/notice/<id>` (id lấy từ đường dẫn của trang hồ sơ, ví dụ `/citizen/case/7` thì id là 7). Ở khung "Commune (simulated)" nhập khóa **`commune-demo`**, bấm **Confirm the notice was posted**.
+5. Thử ký ngay: ở cửa sổ A thấy báo chờ hết thời hạn niêm yết. Đây là kết quả đúng.
+6. Đẩy đồng hồ chuỗi 15 ngày. Mở PowerShell:
+
+   ```powershell
+   Invoke-RestMethod -Uri http://127.0.0.1:8545 -Method Post -ContentType 'application/json' -Body '{"jsonrpc":"2.0","id":1,"method":"evm_increaseTime","params":[1296100]}'
+   Invoke-RestMethod -Uri http://127.0.0.1:8545 -Method Post -ContentType 'application/json' -Body '{"jsonrpc":"2.0","id":2,"method":"evm_mine","params":[]}'
+   ```
+
+7. Tải lại trang hồ sơ ở A, B, C. Giờ cả ba ký được (chụp ảnh, tick từng trang, ký).
+8. Cửa sổ N: "Sign as notary…", "Issue the certificate". Kết quả đúng: được cấp.
+
+**Thử lỗi** (mỗi cái cần một hồ sơ mới, tệp khác)
+
+| Làm gì | Phải thấy |
+|---|---|
+| Ở bước 4 nhập sai khóa (ví dụ `abc`) | Bị từ chối |
+| Bấm xác nhận niêm yết lần thứ hai | Bị từ chối |
+| Sau khi UBND đã xác nhận, ở `/notice/<id>` bấm **Object to this division**, nhập nội dung rồi gửi | Hồ sơ bị **giữ lại**: dù đã đẩy đồng hồ, không ai ký được |
+| Ở N, khung khiếu nại, nhập ghi chú ≥ 10 ký tự rồi bấm **Dismiss: the notice goes on** | Hồ sơ tiếp tục ký được |
+| Cũng như trên nhưng bấm **Uphold: refuse the case** | Hồ sơ bị từ chối |
+| Số giấy chứng tử **CT100002** (sổ: An, Binh) nhưng mời An và Cuong | Bị từ chối: người thừa kế không khớp sổ |
+| Số **CT200001** (tranh chấp) | Bị từ chối |
+| Số **CT999999** | Bị từ chối: không có giấy chứng tử |
+| Chỉ có một người thừa kế (không mời ai) | Bị từ chối: cần ít nhất 2 người |
+
+---
+
+## Phần 6. Chứng thực bản sao và chữ ký
+
+Không cần người dân, không cần video. Chỉ cửa sổ N.
+
+1. Đăng nhập `notary1`. Ở `/notary/dashboard` bấm **Certified copies and signatures** (`/notary/certify`).
+
+**Chứng thực bản sao**
+
+2. Chọn **Certified copy**, tải một tệp, nhập số trang, tick "I compared this copy with the original, which I have seen", bấm nút cấp.
+3. Kết quả đúng: số **`SAO-<năm>-<số>`**.
+4. Thử lỗi: bỏ tick rồi cấp lại → bị từ chối.
+
+**Chứng thực chữ ký**
+
+5. Chọn **Signature**. "What is the paper": **Application**. Ô DID: dán một DID bất kỳ dạng `did:key:z…` (lấy trong file `.asset-registry.json` sau `demo:setup`, mục `ownerDids`). Tick "The person signed in front of me". Cấp.
+6. Kết quả đúng: số **`CTCK-<năm>-<số>`**.
+7. Thử lỗi:
+   - Chọn loại giấy là hợp đồng, giao dịch, di chúc, ủy quyền hoặc chuyển nhượng → bị từ chối.
+   - Bỏ tick "signed in front of me" → bị từ chối.
+
+**Neo lên chuỗi và tra cứu**
+
+8. Bấm nút neo lô (anchor). Các chứng thực vừa cấp nhận chứng minh Merkle.
+9. Vào `/verify`, dán số `SAO-…` hoặc `CTCK-…`: phải thấy hợp lệ và "đã neo". Dán `SAO-2099-1`: "không tìm thấy".
+
+---
+
+## Phần 7. Sau khi đã cấp: sửa, hủy, bản sao
+
+Dùng chứng nhận **ủy quyền** ở Phần 2 (cửa sổ A, trang hồ sơ `/citizen/case/<id>`, kéo xuống khung "Certificate issued").
+
+**Bản sao**
+
+1. Bấm **Get a certified copy**. Kết quả đúng: hiện "Copy issued: `CC-…/BS-1`". Bấm lần nữa ra `BS-2`.
+
+**Hủy**
+
+2. Bấm **Cancel…**. Form mở ra với đúng các bên của bản gốc và loại ủy quyền.
+3. Làm lại quy trình M từ bước 3 (Binh vào chỗ ngồi, N niêm phong, cả hai ký, N cấp).
+4. Kết quả đúng: `/verify` với số chứng nhận **gốc** báo **đã bị hủy**.
+5. Thử tiếp: ở hồ sơ gốc bấm **Get a certified copy** → bị từ chối (chứng thư không còn hiệu lực).
+
+**Sửa đổi** (dùng một chứng nhận ủy quyền khác còn hiệu lực)
+
+6. Bấm **Amend…**, làm quy trình M như trên.
+7. Kết quả đúng: hai chứng nhận hiện liên kết nhau; bản gốc **vẫn hợp lệ**.
+
+**Thử lỗi**
+
+| Làm gì | Phải thấy |
+|---|---|
+| Ở form sửa/hủy, bỏ Binh khỏi danh sách bên | Báo lỗi: thiếu người đã ký bản gốc |
+| Hủy di chúc chỉ với người lập di chúc (không cần người làm chứng) | Được phép |
+
+**Chỉ có API (không có giao diện)**
+
+Sửa lỗi cần token công chứng viên; thu hồi cần token **quản trị** (xem dưới). Cách lấy token công chứng viên: vào `http://localhost:3000/api/docs`, mục `POST /api/auth/notary/login`, "Try it out" với `{"username":"notary1","password":"notary123"}`, chép `accessToken`, bấm "Authorize" dán vào.
+
+| Việc | Gọi | Phải thấy |
 |---|---|---|
-| An | 001085012345 | #3 |
-| Binh | 079090023456 | #4 |
-| Cuong | 031080034567 | #5 |
-| Dung | 001096045678 | #6 |
-| Em | 025088056789 | #7 |
-| Bao (chưa đủ 18) | 001012067890 | không dùng |
-
-- Đăng nhập BNeID giả lập: số CCCD ở trên, OTP `123456`.
-- Công chứng viên: `/notary/login`, `notary1` hoặc `notary2`, mật khẩu `notary123`.
-- UBND (giả lập): khóa `commune-demo` (hoặc biến `COMMUNE_KEY`).
-
-### 0.3 Mỗi người một cửa sổ riêng
-
-Mỗi người dân giữ token trong `localStorage`, nên **mỗi người một hồ sơ trình duyệt riêng** (Chrome profile hoặc cửa sổ ẩn danh) và một ví MetaMask riêng nhập khóa riêng của họ (tài khoản #3…#7). "Demo wallet" của giao diện luôn là tài khoản #0 nên chỉ phù hợp khi bạn chỉ có **một** người dân (ví dụ chứng thực nhẹ không cần ví; các case một bên). Công chứng viên dùng thêm một cửa sổ nữa.
-
-Camera: bước video cần cả hai phía có camera. Để thử không cần camera thật, mở Chrome với `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`. Mỗi phiên video phải đủ thời lượng tối thiểu (mặc định 10 giây).
-
-### 0.4 Quy trình chung của một hồ sơ nhiều bên (dùng lại ở mọi case)
-
-1. **Người mở hồ sơ (bên đầu tiên):** đăng nhập BNeID → `/citizen/case/new` → chọn loại giao dịch, tải PDF, điền ví của các bên còn lại → bước "Confirm age" (dựng proof, khoảng vài giây) → nối ví → mở hồ sơ. Giao diện cho đường dẫn lời mời.
-2. **Mỗi bên còn lại:** đăng nhập BNeID của mình, nối ví của mình, mở đường dẫn lời mời (`/citizen/case/<id>/join`) → dựng proof → vào chỗ ngồi → vào phòng video.
-3. **Công chứng viên:** `/notary/dashboard` → mở hồ sơ → vào phòng của từng bên → bấm **Seal the verification of all parties**.
-4. **Mỗi bên:** chụp ảnh người ký ("Signing photo"), rồi ký (ví hiện cửa sổ ký EIP-712). Với giao dịch ký nối tiếp, bên sau chờ bên trước.
-5. **Công chứng viên:** **Sign as notary (with the office seal and a time-stamp)** → **Issue the certificate**. Hồ sơ nhận số `CC-<năm>-<số>`.
-6. **Kiểm tra công khai:** `/verify` với số chứng nhận.
-
-Dưới đây chỉ ghi phần **khác** của từng case.
+| Sửa lỗi kỹ thuật | `POST /api/cases/{id}/corrections` với `{"text":"sửa lỗi chính tả ở điều 2"}` | `/verify` hiện 1 lần đính chính; chứng thư vẫn hợp lệ |
+| Thu hồi theo tòa | Đăng nhập admin (`admin1` / `admin123`) tại `http://localhost:3002/admin/login`, tab Certificates, "Court decision…"; hoặc `POST /api/admin/certificates/{id}/court-revoke` với `{"courtDecision":"QĐ 12/2026/TA","reason":"Tòa tuyên vô hiệu"}` bằng token admin | Chứng thư hết hiệu lực; `/verify` báo "Certificate revoked" kèm số quyết định. Token công chứng viên bị từ chối (401/403) |
+| Thu hồi hành chính | Tab Certificates, "Revoke…" | Như trên, không có số quyết định |
+| Quản trị | Tab Overview: Pause/Resume; tab Notaries: cấp/rút quyền; tab Transaction types: bật/tắt loại hồ sơ | Khi pause, mở/ký hồ sơ mới bị chặn, thu hồi vẫn chạy; loại hồ sơ bị tắt không mở được hồ sơ mới |
 
 ---
 
-## 1. Ủy quyền (profile `POA`)
+## Phần 8. Tra cứu công khai
 
-**Bên:** An (bên ủy quyền, mở hồ sơ), Binh (bên được ủy quyền). Ký nối tiếp: An trước.
+Vào `/verify` (không cần đăng nhập).
 
-| # | Kịch bản | Cách làm | Kết quả đúng |
-|---|---|---|---|
-| 1.1 | **Qua đủ luồng** | Quy trình chung 0.4. Hạn hiệu lực chọn "1 year" | Chứng nhận cấp; trang `/verify` hiện hiệu lực và ngày hết hạn |
-| 1.2 | Bên sau ký trước | Sau khi công chứng viên niêm phong video, Binh thử ký trước An | Bị từ chối: chưa đến lượt (giao diện báo "It is not your turn yet") |
-| 1.3 | Chưa ký đủ mà công chứng viên niêm phong | Chỉ An ký, công chứng viên mở hồ sơ | Nút "Sign as notary" bị khóa |
-| 1.4 | Ví lạ vào chỗ ngồi | Người thứ ba (Cuong) mở đường dẫn lời mời của hồ sơ | Bị từ chối: ví không có trong danh sách mời |
-| 1.5 | Một người hai ghế | An mời chính ví của mình làm bên được ủy quyền | Bị từ chối khi mở hồ sơ |
-| 1.6 | Người chưa đủ 18 tuổi | Đăng nhập Bao, thử mở hồ sơ | Không dựng được proof tuổi |
-| 1.7 | Cùng tài liệu hai lần | Mở lại hồ sơ với đúng tệp đã công chứng | 409, tài liệu đã có công chứng hiệu lực |
-| 1.8 | Từ chối có lý do | Công chứng viên bấm "Refuse this case…" | Cần lý do; hồ sơ dừng, các bên thấy lý do |
-| 1.9 | Hết hạn | Chọn hạn 30 ngày, kiểm tra `/verify` sau khi đẩy đồng hồ chain (mục 6) | Hết hạn thì báo không còn hiệu lực |
-
-Tự động: `e2e-cases.ts`, contract `NotarizationCases.test.ts`.
+| Dán vào | Phải thấy |
+|---|---|
+| Số chứng nhận thật `CC-…` | Hợp lệ |
+| Số đã bị hủy | Báo đã hủy |
+| Số bịa `CC-2099-9999` | Không tìm thấy |
 
 ---
 
-## 2. Mua bán bất động sản (profile `REAL_ESTATE_SALE`)
+## Phần 9. Test tự động
 
-**Bên:** bên bán An, bên mua Binh. Trường "Số thửa" nhập `BD100001` (chủ sở hữu ghi trong sổ là An). Ký song song; mỗi bên ký **cả danh sách trang** của tài liệu (PDF nhiều trang).
-
-| # | Kịch bản | Cách làm | Kết quả đúng |
-|---|---|---|---|
-| 2.1 | **Qua đủ luồng** | Quy trình chung; tải PDF **từ 2 trang trở lên** | Chứng nhận cấp; trang công chứng viên hiện kết quả tra sổ tài sản |
-| 2.2 | Tài sản bị ngăn chặn | Số thửa `BD200001` | Bị từ chối: tài sản bị ngăn chặn (lý do hiện từ sổ) |
-| 2.3 | Tài sản đang thế chấp | Số thửa `BD200002` | Bị từ chối |
-| 2.4 | Tài sản không có trong sổ | Số thửa `BD999999` | Bị từ chối |
-| 2.5 | Người bán không phải chủ sở hữu | Dùng `BD100001` nhưng bên bán là Cuong | Bị từ chối khi mở hoặc khi vào chỗ ngồi |
-| 2.6 | Thiếu đồng sở hữu | `BD100002` (chủ: An và Binh) nhưng chỉ An đứng bên bán | Công chứng viên không niêm phong được (còn đồng sở hữu bị bỏ sót) |
-| 2.7 | Hai hồ sơ cùng một tài sản | Sau 2.1 mở lại `BD100001` với **tệp khác** | 409: tài sản đã khóa tới khi hồ sơ trước kết thúc |
-| 2.8 | Kênh từ xa | Ở form mở hồ sơ không có lựa chọn "Remote" cho mua bán | Chỉ có "In person" và "Electronic, at the office" |
-| 2.9 | Tình trạng đổi giữa chừng | Mở `BD100003`, rồi **sửa tay** `.asset-registry.json` đổi trạng thái thành `RESTRAINED` trước khi công chứng viên ký | Công chứng viên bị chặn niêm phong (hệ thống hỏi lại sổ) |
-| 2.10 | Giải phóng khóa | Từ chối hồ sơ ở 2.7 hoặc hủy 2.1 (xem case vòng đời), rồi mở lại cùng tài sản | Cho phép mở lại |
-
-Tự động: `e2e-sale.ts`.
-
----
-
-## 3. Di chúc (profile `WILL`)
-
-**Bên:** An là người lập di chúc; tùy chọn Binh làm người làm chứng (tick "A witness is needed"). Ký nối tiếp.
-
-| # | Kịch bản | Cách làm | Kết quả đúng |
-|---|---|---|---|
-| 3.1 | **Qua đủ luồng, một mình** | Quy trình chung, chọn kênh "In person", không tick người làm chứng | Công chứng viên **phải** bấm "Confirm" cho cả hai nhận định trong khung "Your statements before sealing" (năng lực, tự nguyện) thì mới ký được |
-| 3.2 | Có người làm chứng | Tick "A witness is needed", mời Binh làm chứng | Binh phải vào chỗ ngồi, chụp ảnh, ký |
-| 3.3 | Cần người làm chứng mà không mời | Tick nhưng không mời ai | Bị từ chối khi mở |
-| 3.4 | **Kênh từ xa** | Form không cho chọn "Remote". Thử bằng API (xem e2e-will) | Backend trả 400; ép gửi thẳng lên hợp đồng thì chain từ chối |
-| 3.5 | Công chứng viên nghi cưỡng ép | Ở khung nhận định bấm "Not satisfied…" cho "tự nguyện", nhập lý do | Hồ sơ bị từ chối kèm lý do, không có bước tiếp. Lý do bắt buộc có chữ |
-| 3.6 | Niêm phong khi chưa đủ nhận định | Ký xong nhưng chưa xác nhận hai nhận định | Nút "Sign as notary" bị khóa |
-| 3.7 | **Hồ sơ kín** | Sau khi cấp, `/verify` với số chứng nhận | Chỉ thấy "đã công chứng": **không** hiện loại giao dịch, người lập, tài liệu, danh sách bên |
-| 3.8 | Di chúc khẩn cấp | Tick "urgent" khi mở | Hiệu lực chỉ 90 ngày |
-| 3.9 | Chứng nhận không hiện trong token | Mở NFT/token của chứng nhận (`tokenURI`) | Không có loại tài liệu, không có DID |
-| 3.10 | Bản sao cho người ngoài | Công chứng viên xin bản sao di chúc | Từ chối: di chúc không cấp bản sao cho công chứng viên |
-
-Tự động: `e2e-will.ts`; hợp đồng: "the channel is checked on-chain", "a sealed profile puts neither the type nor the DID on the token".
-
----
-
-## 4. Phân chia di sản (profile `INHERITANCE_DIVISION`)
-
-**Bên:** ba người thừa kế An (mở), Binh, Cuong. "Số giấy chứng tử" nhập `CT100001` (sổ ghi người thừa kế: An, Binh, Cuong). Ký song song, sau niêm yết **15 ngày**.
-
-| # | Kịch bản | Cách làm | Kết quả đúng |
-|---|---|---|---|
-| 4.1 | **Qua đủ luồng** | Mở hồ sơ, các bên vào chỗ ngồi, công chứng viên niêm phong video. Rồi: (a) trang `/notice/<id>` bấm **Confirm the notice was posted** với khóa `commune-demo`; (b) đẩy đồng hồ chain 15 ngày (mục 6); (c) các bên ký; (d) công chứng viên ký và cấp | Cấp được |
-| 4.2 | **Ký trước khi hết niêm yết** | Đã xác nhận niêm yết nhưng **chưa** đẩy đồng hồ; các bên thử ký | Bị chặn: chưa hết hạn niêm yết (giao diện báo ngày kết thúc) |
-| 4.3 | Chưa có xác nhận của UBND | Đã đẩy đồng hồ nhưng UBND chưa xác nhận | Bị chặn |
-| 4.4 | Sai khóa UBND | Xác nhận với khóa khác `commune-demo` | Từ chối |
-| 4.5 | Xác nhận hai lần | Bấm xác nhận lần hai | Từ chối |
-| 4.6 | **Khiếu nại giữa chừng** | Trên `/notice/<id>` bấm "Object to this division" (người bất kỳ, không cần đăng nhập), nhập nội dung | Hồ sơ **giữ lại** (`ON_HOLD`): không ai ký được dù đã hết niêm yết |
-| 4.7 | Công chứng viên bác khiếu nại | Trên trang hồ sơ của công chứng viên bấm "Dismiss: the notice goes on" | Hồ sơ tiếp tục được |
-| 4.8 | Công chứng viên chấp nhận khiếu nại | Bấm "Uphold: refuse the case" | Hồ sơ bị từ chối |
-| 4.9 | Người dân xem khiếu nại | Mở hồ sơ bằng một người thừa kế | Chỉ thấy "có khiếu nại", không thấy nội dung. Công chứng viên thấy nội dung |
-| 4.10 | **Bỏ sót người thừa kế** | `CT100002` (sổ: An, Binh) nhưng mời An và Dung | Bị từ chối: Dung không có trong sổ, và/hoặc thiếu Binh |
-| 4.11 | Chứng tử không tồn tại | Nhập `CT999999` | Bị từ chối |
-| 4.12 | Di sản đang tranh chấp | `CT200001` | Bị từ chối (tranh chấp thừa kế) |
-| 4.13 | Số người thừa kế | Chỉ một người thừa kế | Bị từ chối, cần ít nhất 2 |
-
-Tự động: `e2e-inheritance.ts`; hợp đồng: "a notice period".
-
----
-
-## 5. Chứng thực bản sao và chữ ký (không qua khung hồ sơ)
-
-Chỉ công chứng viên dùng: `/notary/certify`. Không cần ví, không cần video.
-
-| # | Kịch bản | Cách làm | Kết quả đúng |
-|---|---|---|---|
-| 5.1 | **Chứng thực bản sao** | Tab "Certified copy": tải tệp, số trang, tick "I compared this copy with the original…" | Số `SAO-<năm>-<số>` |
-| 5.2 | Bản sao khi chưa thấy bản chính | Bỏ tick | Bị từ chối |
-| 5.3 | **Chứng thực chữ ký đơn xin** | Tab "Signature": loại giấy "Application", nhập DID người ký (lấy từ `demo:setup` hoặc ví VC), tick "The person signed in front of me" | Số `CTCK-<năm>-<số>` |
-| 5.4 | **Chữ ký cho hợp đồng** | Chọn loại giấy là hợp đồng, giao dịch, di chúc, ủy quyền hoặc chuyển nhượng tài sản | Bị từ chối: giao dịch phải công chứng |
-| 5.5 | Người ký không có mặt | Bỏ tick "signed in front of me" | Bị từ chối |
-| 5.6 | **Neo lô** | Sau 5.1 và 5.3 bấm nút neo lô (anchor) | Các chứng thực nhận chứng minh Merkle; `/verify` với số `SAO-…` hiện "đã neo", gốc đọc từ chain |
-| 5.7 | Số không tồn tại | `/verify` với `SAO-2099-1` | Không tìm thấy |
-| 5.8 | Trang xác minh công khai | `/verify` với `CTCK-…` | Không hiện danh tính người ký |
-
-Tự động: `certification.service.spec.ts`, `e2e-lifecycle.ts`, `CertificationAnchor.test.ts`.
-
----
-
-## 6. Vòng đời chứng thư (sau khi đã cấp, ví dụ chứng nhận ủy quyền của case 1)
-
-Dùng trang chi tiết hồ sơ của người dân (`/citizen/case/<id>`), phần dưới cùng sau "Certificate issued".
-
-| # | Kịch bản | Cách làm | Kết quả đúng |
-|---|---|---|---|
-| 6.1 | **Sửa đổi** | Bấm "Amend…": mở form với đúng các bên của bản gốc; hoàn tất như một hồ sơ mới | Cả hai chứng nhận hiện liên kết nhau; bản gốc **vẫn hợp lệ** |
-| 6.2 | **Hủy** | Bấm "Cancel…", cả hai bên ký, cấp | Bản gốc báo **bị hủy** trên `/verify`; trên chain SBT chuyển `REVOKED` (chỉ khi relayer là tài khoản admin, tức người deploy hợp đồng; nếu không, chỉ backend đánh dấu hủy và chain vẫn coi còn hiệu lực) |
-| 6.3 | Thiếu một người đã ký | Ở form sửa/hủy bỏ bớt Binh | 400: thiếu người đã ký bản gốc |
-| 6.4 | Hủy di chúc | Hủy chứng nhận di chúc ở case 3 chỉ với người lập di chúc (không cần người làm chứng) | Cho phép |
-| 6.5 | Sửa chứng thư đã bị hủy | Thử "Amend…" trên chứng nhận ở 6.2 | Từ chối: chứng thư không còn hiệu lực |
-| 6.6 | **Cấp bản sao** | Bấm "Get a certified copy" | Số `<số chứng nhận>/BS-1`, lần sau `BS-2` |
-| 6.7 | Bản sao của chứng thư đã hủy | Sau 6.2 xin bản sao | Từ chối |
-| 6.8 | Sửa lỗi kỹ thuật | Công chứng viên gọi API `POST /api/cases/<id>/corrections` với `{"text":"..."}` (≥10 ký tự) | `/verify` hiện số lần đính chính; chứng thư vẫn như cũ |
-| 6.9 | Thu hồi theo tòa | `POST /api/cases/<id>/court-revoke` với `{"courtDecision":"...","reason":"..."}` | Chứng thư hết hiệu lực, quyết định hiện ở `/verify` |
-
-Hai lệnh API cần token công chứng viên: đăng nhập `POST /api/auth/notary/login` lấy `accessToken` (xem Swagger tại `http://localhost:3000/api/docs`). Hai mục 6.8 và 6.9 **không có giao diện**.
-
-Tự động: `e2e-lifecycle.ts`.
-
----
-
-## 7. Tra cứu và an toàn chung
-
-| # | Kịch bản | Cách làm | Kết quả đúng |
-|---|---|---|---|
-| 7.1 | Xác minh bằng số | `/verify` với `CC-…` | Hợp lệ, thông tin chain |
-| 7.2 | Xác minh bằng băm | `/verify` với `0x…` của tệp | Tìm được chứng nhận |
-| 7.3 | Số bịa | `/verify` với `CC-2099-9999` | "Không tìm thấy", không báo hợp lệ |
-| 7.4 | Người ngoài đọc hồ sơ | Dùng token của hồ sơ khác gọi `GET /api/cases/<id>` | 403 |
-| 7.5 | Đọc tài liệu | Người không có ghế gọi `GET /api/cases/<id>/document` | 403 |
-| 7.6 | Công chứng viên sai mật khẩu 5 lần | Đăng nhập sai liên tiếp | Khóa tạm 5 phút |
-
----
-
-## 8. Đẩy đồng hồ chain (cho niêm yết 15 ngày và hết hạn)
-
-Niêm yết do **hợp đồng** tính theo thời gian khối, nên phải đẩy đồng hồ của node Hardhat. Dùng PowerShell:
-
-```powershell
-$body = '{"jsonrpc":"2.0","id":1,"method":"evm_increaseTime","params":[1296000]}'   # 15 ngày
-Invoke-RestMethod -Uri http://127.0.0.1:8545 -Method Post -ContentType 'application/json' -Body $body
-Invoke-RestMethod -Uri http://127.0.0.1:8545 -Method Post -ContentType 'application/json' -Body '{"jsonrpc":"2.0","id":2,"method":"evm_mine","params":[]}'
-```
-
-**Lưu ý:** sau khi đẩy đồng hồ, video của các hồ sơ **mở sau đó** có thể bị báo thời gian lệch. Làm mục 4 **cuối cùng**, hoặc khởi động lại node và deploy lại.
-
-## 9. Việc tự động hóa trọn bộ
-
-`npm run test:e2e --workspace=packages/backend` chạy tất cả kịch bản có thể tự động trên dịch vụ tạm, với proof thật và phiên video giả. Kịch bản thủ công trên ở trên là phần **giao diện** mà e2e không chạm tới.
+Nếu muốn kiểm tra tất cả mà không cần bấm tay, chạy `npm run test:e2e --workspace=packages/backend`. Lệnh này tự dựng dịch vụ riêng, chạy 268 kiểm tra rồi dọn. Nó không đụng các dịch vụ và dữ liệu bạn đang dùng để test tay.
